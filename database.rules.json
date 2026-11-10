@@ -1,0 +1,28 @@
+{
+  "rules": {
+    "users": {
+      "$userId": {
+        ".read": true,
+        ".write": true,
+        "journal_data": {
+          ".read": true,
+          ".write": true
+        }
+      }
+    },
+    "presence": {
+      "$userId": {
+        "$deviceId": {
+          ".read": true,
+          ".write": true
+        }
+      }
+    },
+    "global_market_shwas": {
+      ".read": true,
+      ".write": true
+    },
+    ".read": false,
+    ".write": false
+  }
+}

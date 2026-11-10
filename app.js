@@ -67,6 +67,999 @@
         marketShwas: null
     };
 
+    // ─────────────────────────────────────────────────────────────
+    // 1.5 MULTI-USER TRADER PROFILE & COLLABORATION ARCHITECTURE
+    // ─────────────────────────────────────────────────────────────
+    const USERS_STORAGE_KEY = 'swing_journal_users_v2';
+    const CURRENT_USER_KEY = 'swing_journal_active_user_id_v2';
+    const GLOBAL_ENTRY_ACCESS_KEY = 'swing_journal_global_entry_access_v1';
+    const LOGGED_OUT_KEY = 'swing_journal_is_logged_out_v1';
+
+    const MASTER_ADMIN_ID = '9226979531';
+    const MASTER_ADMIN_PW = 'Praveer@2503';
+    const DEFAULT_USER_PW = '1234';
+
+    const DEFAULT_USERS = [
+        {
+            id: MASTER_ADMIN_ID,
+            name: 'Master Admin',
+            role: 'admin',
+            color: '#ef4444',
+            password: MASTER_ADMIN_PW,
+            entryAccess: true,
+            createdAt: 1700000000000
+        },
+        {
+            id: 'usr_ganesh',
+            name: 'Ganesh',
+            role: 'Pro Swing Trader',
+            color: '#10b981',
+            password: DEFAULT_USER_PW,
+            entryAccess: true,
+            createdAt: 1700000000000
+        }
+    ];
+
+    let usersList = [];
+    let currentUser = DEFAULT_USERS[1]; // default to Ganesh
+    let adminInspectingUserId = null;
+    let originalAdminUser = null;
+
+    function getUserStorageKey(userId) {
+        return 'swing_trading_journal_data_user_' + (userId || currentUser.id);
+    }
+
+    function getDeviceId() {
+        let id = localStorage.getItem('swing_device_id_v1');
+        if (!id) {
+            id = 'dev_' + Math.random().toString(36).substring(2, 9);
+            localStorage.setItem('swing_device_id_v1', id);
+        }
+        return id;
+    }
+
+    function loadUsersSystem() {
+        try {
+            const raw = localStorage.getItem(USERS_STORAGE_KEY);
+            if (raw) {
+                usersList = JSON.parse(raw);
+            }
+            if (!Array.isArray(usersList) || usersList.length === 0) {
+                usersList = [...DEFAULT_USERS];
+            } else {
+                // Ensure Master Admin account exists with exact credentials
+                let adminIdx = usersList.findIndex(u => u.id === MASTER_ADMIN_ID || u.role === 'admin');
+                if (adminIdx === -1) {
+                    usersList.unshift({
+                        id: MASTER_ADMIN_ID,
+                        name: 'Master Admin',
+                        role: 'admin',
+                        color: '#ef4444',
+                        password: MASTER_ADMIN_PW,
+                        entryAccess: true,
+                        createdAt: 1700000000000
+                    });
+                } else {
+                    usersList[adminIdx].id = MASTER_ADMIN_ID;
+                    usersList[adminIdx].password = MASTER_ADMIN_PW;
+                    usersList[adminIdx].role = 'admin';
+                    if (usersList[adminIdx].entryAccess === undefined) usersList[adminIdx].entryAccess = true;
+                }
+
+                // Ensure all users have a password (existing traders default to 1234) and entryAccess (default true)
+                usersList.forEach(u => {
+                    if (u.id === MASTER_ADMIN_ID) {
+                        u.password = MASTER_ADMIN_PW;
+                        u.role = 'admin';
+                    } else if (!u.password) {
+                        u.password = u.pin || DEFAULT_USER_PW;
+                    }
+                    if (u.entryAccess === undefined) {
+                        u.entryAccess = true;
+                    }
+                });
+            }
+            saveUsersList();
+
+            const activeId = localStorage.getItem(CURRENT_USER_KEY);
+            const found = usersList.find(u => u.id === activeId);
+            currentUser = found || usersList.find(u => u.id === 'usr_ganesh') || usersList[0];
+        } catch (e) {
+            usersList = [...DEFAULT_USERS];
+            currentUser = usersList[1] || usersList[0];
+        }
+        updateUserProfileHeader();
+        checkAdminPrivileges();
+        renderEntryAccessBanner();
+    }
+
+    function saveUsersList() {
+        try {
+            localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(usersList));
+        } catch (e) {}
+    }
+
+    function isAdmin(user) {
+        const u = user || currentUser;
+        return !!(u && (u.role === 'admin' || u.id === MASTER_ADMIN_ID));
+    }
+
+    function checkAdminPrivileges() {
+        const adminElements = document.querySelectorAll('.admin-only-tab');
+        const userIsAdmin = isAdmin(originalAdminUser || currentUser);
+        adminElements.forEach(el => {
+            if (userIsAdmin) {
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        });
+    }
+
+    function isGlobalEntryAllowed() {
+        return localStorage.getItem(GLOBAL_ENTRY_ACCESS_KEY) !== 'false';
+    }
+
+    function isTraderEntryAllowed(user) {
+        const u = user || currentUser;
+        return u ? u.entryAccess !== false : true;
+    }
+
+    function isEntryAllowed() {
+        return isGlobalEntryAllowed() && isTraderEntryAllowed(currentUser);
+    }
+
+    function renderEntryAccessBanner() {
+        const banner = document.getElementById('entry-access-disabled-banner');
+        const submitBtn = document.getElementById('trade-entry-form')?.querySelector('button[type="submit"]');
+        const allowed = isEntryAllowed();
+        if (banner) {
+            banner.classList.toggle('hidden', allowed);
+        }
+        if (submitBtn) {
+            if (!allowed) {
+                submitBtn.disabled = true;
+                submitBtn.title = 'Trade entries are currently disabled by Admin.';
+            } else {
+                submitBtn.disabled = false;
+                submitBtn.title = '';
+            }
+        }
+    }
+
+    function updateUserProfileHeader() {
+        const avatarBadge = document.getElementById('user-avatar-badge');
+        const headerName = document.getElementById('header-user-name');
+        const modalAvatar = document.getElementById('modal-active-avatar');
+        const modalName = document.getElementById('modal-active-name');
+        const modalDesc = document.getElementById('modal-active-desc');
+        const modalPath = document.getElementById('modal-active-path');
+
+        const initial = (currentUser.name || 'G').charAt(0).toUpperCase();
+        if (avatarBadge) {
+            avatarBadge.textContent = initial;
+            avatarBadge.style.background = currentUser.color || '#10b981';
+        }
+        if (headerName) {
+            headerName.textContent = currentUser.name || 'Ganesh';
+        }
+        if (modalAvatar) {
+            modalAvatar.textContent = initial;
+            modalAvatar.style.background = currentUser.color || '#10b981';
+        }
+        if (modalName) modalName.textContent = currentUser.name || 'Ganesh';
+        if (modalDesc) modalDesc.textContent = `${currentUser.role || 'Trader'} • Isolated Cloud Workspace`;
+        if (modalPath) modalPath.textContent = `/users/${currentUser.id}`;
+    }
+
+    function renderUserAccountsList() {
+        const listEl = document.getElementById('user-accounts-list');
+        if (!listEl) return;
+
+        listEl.innerHTML = usersList.map(u => {
+            const isActive = u.id === currentUser.id;
+            const initial = (u.name || 'T').charAt(0).toUpperCase();
+            const userKey = getUserStorageKey(u.id);
+            let tradeCount = 0;
+            try {
+                const raw = localStorage.getItem(userKey) || (u.id === 'usr_ganesh' ? localStorage.getItem(STORAGE_KEY) : null);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    tradeCount = (parsed.trades || []).length;
+                }
+            } catch (e) {}
+
+            const isUserAdmin = u.id === MASTER_ADMIN_ID || u.role === 'admin';
+
+            return `
+                <div class="user-account-item ${isActive ? 'active-account' : ''}" data-user-id="${u.id}">
+                    <div class="account-item-left">
+                        <div class="account-item-avatar" style="background:${u.color || '#3b82f6'};">${initial}</div>
+                        <div class="account-item-info">
+                            <div class="account-item-name">
+                                ${escapeHtml(u.name)}
+                                ${isActive ? '<span class="badge" style="background:#10b981; font-size:0.65rem; margin-left:6px; padding:1px 6px;">CURRENT</span>' : ''}
+                                ${isUserAdmin ? '<span class="badge" style="background:#ef4444; font-size:0.65rem; margin-left:4px;">ADMIN</span>' : ''}
+                            </div>
+                            <div class="account-item-sub">${escapeHtml(u.role || 'Trader')} • ${tradeCount} Trades • ID: ${escapeHtml(u.id)}</div>
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        ${isActive ? `
+                            <span style="color:#10b981; font-weight:800; font-size:0.82rem;">✓ Active</span>
+                        ` : `
+                            <button type="button" class="btn btn-secondary btn-xs btn-switch-user" data-user-id="${u.id}" style="font-weight:700; padding:4px 10px;">Switch</button>
+                            ${!isUserAdmin && usersList.length > 1 ? `
+                                <button type="button" class="btn-icon btn-delete-user" data-user-id="${u.id}" title="Delete this profile" style="font-size:0.85rem; padding:2px;">🗑️</button>
+                            ` : ''}
+                        `}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        listEl.querySelectorAll('.btn-switch-user').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                switchUser(uid);
+                document.getElementById('auth-modal')?.classList.add('hidden');
+            });
+        });
+
+        listEl.querySelectorAll('.btn-delete-user').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                adminDeleteTrader(uid);
+            });
+        });
+    }
+
+    function switchUser(targetUserId) {
+        if (!targetUserId || targetUserId === currentUser.id) return;
+        const target = usersList.find(u => u.id === targetUserId);
+        if (!target) return;
+
+        // If user has a password and is not currently Admin inspecting
+        if (target.password && !isAdmin(originalAdminUser)) {
+            const entered = prompt(`Enter password for ${target.name}:`);
+            if (entered !== target.password) {
+                showToast('Incorrect password.', 'error');
+                return;
+            }
+        }
+
+        // Save current user state before leaving
+        saveState(true);
+
+        // Switch active user
+        currentUser = target;
+        localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+        updateUserProfileHeader();
+
+        // Load new user's partitioned state
+        loadState();
+
+        // Reconnect cloud sync & presence to new user path
+        initRealtimeCloudSync();
+
+        checkAdminPrivileges();
+        renderEntryAccessBanner();
+
+        // Re-render UI
+        renderAll();
+        showToast(`Switched to trader: ${currentUser.name}`, 'success');
+    }
+
+    function inspectTrader(targetUserId) {
+        if (!isAdmin(originalAdminUser || currentUser)) {
+            showToast('Admin privilege required.', 'error');
+            return;
+        }
+
+        const target = usersList.find(u => u.id === targetUserId);
+        if (!target) {
+            showToast('Trader profile not found.', 'error');
+            return;
+        }
+
+        // Save original admin user if not already inspecting
+        if (!originalAdminUser) {
+            originalAdminUser = currentUser;
+        }
+
+        // Save current state before switching
+        saveState(true);
+
+        adminInspectingUserId = target.id;
+        currentUser = target;
+        updateUserProfileHeader();
+
+        // Show sticky top inspection banner
+        const banner = document.getElementById('admin-inspection-banner');
+        const nameEl = document.getElementById('admin-inspecting-user-name');
+        const idEl = document.getElementById('admin-inspecting-user-id');
+        if (banner) banner.classList.remove('hidden');
+        if (nameEl) nameEl.textContent = target.name;
+        if (idEl) idEl.textContent = `(${target.id})`;
+
+        // Load target trader's partitioned state
+        loadState();
+        initRealtimeCloudSync();
+        renderEntryAccessBanner();
+
+        // Switch to open trades tab so Admin can immediately inspect live open trades
+        switchTab('open');
+        renderAll();
+        showToast(`👑 Viewing live journal of ${target.name} (${target.id})`, 'info');
+    }
+
+    function exitAdminInspection() {
+        if (!originalAdminUser) return;
+
+        saveState(true);
+        currentUser = originalAdminUser;
+        originalAdminUser = null;
+        adminInspectingUserId = null;
+
+        localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+
+        const banner = document.getElementById('admin-inspection-banner');
+        if (banner) banner.classList.add('hidden');
+
+        updateUserProfileHeader();
+        loadState();
+        initRealtimeCloudSync();
+        checkAdminPrivileges();
+        renderEntryAccessBanner();
+        renderAll();
+        switchTab('admin');
+        renderAdminPortal();
+        showToast('Returned to Master Admin Portal.', 'success');
+    }
+
+    function renderAdminPortal() {
+        if (!isAdmin(originalAdminUser || currentUser)) return;
+
+        // 1. Desk Metrics
+        const totalTradersEl = document.getElementById('admin-stat-traders-count');
+        const totalTradesEl = document.getElementById('admin-stat-total-trades');
+        const openTradesEl = document.getElementById('admin-stat-open-trades');
+        const totalCapitalEl = document.getElementById('admin-stat-total-capital');
+        const entryStatusEl = document.getElementById('admin-stat-entry-status');
+        const entrySubEl = document.getElementById('admin-stat-entry-sub');
+        const globalEntryBadge = document.getElementById('admin-global-entry-badge');
+        const btnToggleGlobal = document.getElementById('btn-toggle-global-entry');
+
+        const tradersOnly = usersList.filter(u => u.role !== 'admin' && u.id !== MASTER_ADMIN_ID);
+        if (totalTradersEl) totalTradersEl.textContent = tradersOnly.length;
+
+        let deskTotalTrades = 0;
+        let deskOpenTrades = 0;
+        let deskMonitoredCapital = 0;
+
+        usersList.forEach(u => {
+            const key = getUserStorageKey(u.id);
+            try {
+                const raw = localStorage.getItem(key) || (u.id === 'usr_ganesh' ? localStorage.getItem(STORAGE_KEY) : null);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    const trades = parsed.trades || [];
+                    deskTotalTrades += trades.length;
+                    deskOpenTrades += trades.filter(t => t.status === 'OPEN').length;
+                    (parsed.capitalLedger || []).forEach(c => {
+                        deskMonitoredCapital += (parseFloat(c.amount) || 0);
+                    });
+                }
+            } catch (e) {}
+        });
+
+        if (totalTradesEl) totalTradesEl.textContent = deskTotalTrades;
+        if (openTradesEl) openTradesEl.textContent = `${deskOpenTrades} Open Positions`;
+        if (totalCapitalEl) {
+            totalCapitalEl.textContent = typeof formatCurrency === 'function' ? formatCurrency(deskMonitoredCapital) : ('₹ ' + deskMonitoredCapital.toLocaleString('en-IN'));
+        }
+
+        const globalOn = isGlobalEntryAllowed();
+        if (entryStatusEl) {
+            entryStatusEl.textContent = globalOn ? 'Active' : 'Locked';
+            entryStatusEl.style.color = globalOn ? '#10b981' : '#ef4444';
+        }
+        if (entrySubEl) entrySubEl.textContent = globalOn ? 'Entries Allowed' : 'Entries Paused';
+
+        if (globalEntryBadge) {
+            globalEntryBadge.textContent = globalOn ? '🟢 Entries ON (Active)' : '⛔ Entries OFF (Paused)';
+            globalEntryBadge.className = `admin-status-pill ${globalOn ? 'active' : 'disabled'}`;
+        }
+        if (btnToggleGlobal) {
+            btnToggleGlobal.textContent = globalOn ? '⛔ Turn OFF Entries' : '🟢 Turn ON Entries';
+            btnToggleGlobal.className = `btn ${globalOn ? 'btn-danger' : 'btn-primary'} btn-sm`;
+        }
+
+        // 2. Traders Table & Mobile Cards
+        const searchInput = document.getElementById('admin-traders-search');
+        renderAdminTradersList(searchInput ? searchInput.value : '');
+    }
+
+    function renderAdminTradersList(searchTerm = '') {
+        const tbody = document.getElementById('admin-traders-tbody');
+        const cardsContainer = document.getElementById('admin-traders-cards-container');
+        if (!tbody && !cardsContainer) return;
+
+        const term = (searchTerm || '').toLowerCase().trim();
+        const filtered = usersList.filter(u => {
+            if (!term) return true;
+            return (u.name || '').toLowerCase().includes(term) ||
+                   (u.id || '').toLowerCase().includes(term) ||
+                   (u.role || '').toLowerCase().includes(term);
+        });
+
+        let tableRowsHtml = '';
+        let cardsHtml = '';
+
+        filtered.forEach(u => {
+            const isUserAdmin = u.id === MASTER_ADMIN_ID || u.role === 'admin';
+            const userKey = getUserStorageKey(u.id);
+            let trades = [];
+            let capital = 0;
+            try {
+                const raw = localStorage.getItem(userKey) || (u.id === 'usr_ganesh' ? localStorage.getItem(STORAGE_KEY) : null);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    trades = parsed.trades || [];
+                    (parsed.capitalLedger || []).forEach(c => capital += (parseFloat(c.amount) || 0));
+                }
+            } catch (e) {}
+
+            const openCount = trades.filter(t => t.status === 'OPEN').length;
+            const closedCount = trades.filter(t => t.status === 'CLOSED').length;
+            const entryAllowed = u.entryAccess !== false;
+            const initial = (u.name || 'T').charAt(0).toUpperCase();
+            const capitalStr = typeof formatCurrency === 'function' ? formatCurrency(capital) : ('₹ ' + capital.toLocaleString('en-IN'));
+
+            // Table Row
+            tableRowsHtml += `
+                <tr>
+                    <td>
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <div class="account-item-avatar" style="background:${u.color || '#3b82f6'}; width:32px; height:32px; font-size:0.85rem;">${initial}</div>
+                            <div>
+                                <strong style="color:var(--text-main); font-size:0.9rem;">${escapeHtml(u.name)}</strong>
+                                ${isUserAdmin ? '<span class="badge" style="background:#ef4444; font-size:0.65rem; margin-left:6px;">ADMIN</span>' : ''}
+                            </div>
+                        </div>
+                    </td>
+                    <td><code style="background:var(--bg-sub); padding:3px 6px; border-radius:4px; font-family:var(--font-mono); font-size:0.82rem;">${escapeHtml(u.id)}</code></td>
+                    <td><span style="font-size:0.82rem; color:var(--text-sub);">${escapeHtml(u.role || 'Trader')}</span></td>
+                    <td>
+                        <span class="badge" style="background:${entryAllowed ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'}; color:${entryAllowed ? '#10b981' : '#ef4444'}; font-weight:750; font-size:0.75rem;">
+                            ${entryAllowed ? '🟢 Allowed' : '⛔ Paused'}
+                        </span>
+                    </td>
+                    <td><span class="mono" style="font-weight:700; color:#10b981;">${openCount}</span></td>
+                    <td><span class="mono" style="font-weight:600;">${closedCount}</span></td>
+                    <td><span class="mono" style="font-weight:700;">${capitalStr}</span></td>
+                    <td style="text-align:right;">
+                        <div style="display:inline-flex; align-items:center; gap:6px;">
+                            <button type="button" class="btn btn-secondary btn-xs btn-admin-inspect" data-user-id="${u.id}" title="Inspect Live Portfolio">
+                                👁️ Inspect
+                            </button>
+                            ${!isUserAdmin ? `
+                                <button type="button" class="btn btn-secondary btn-xs btn-admin-toggle-entry" data-user-id="${u.id}" title="Toggle Trade Entry Access">
+                                    ${entryAllowed ? '🔒 Pause' : '🟢 Allow'}
+                                </button>
+                                <button type="button" class="btn btn-secondary btn-xs btn-admin-reset-pw" data-user-id="${u.id}" title="Reset Password to 1234">
+                                    🔑 Reset PW
+                                </button>
+                                <button type="button" class="btn-icon btn-admin-delete" data-user-id="${u.id}" title="Delete Trader Profile" style="padding:4px; font-size:0.85rem;">
+                                    🗑️
+                                </button>
+                            ` : ''}
+                        </div>
+                    </td>
+                </tr>
+            `;
+
+            // Mobile Card
+            cardsHtml += `
+                <div class="admin-trader-card">
+                    <div class="admin-trader-card-top">
+                        <div style="display:flex; align-items:center; gap:10px;">
+                            <div class="account-item-avatar" style="background:${u.color || '#3b82f6'}; width:36px; height:36px; font-size:0.9rem;">${initial}</div>
+                            <div>
+                                <div style="font-weight:800; font-size:0.95rem; color:var(--text-main);">
+                                    ${escapeHtml(u.name)}
+                                    ${isUserAdmin ? '<span class="badge" style="background:#ef4444; font-size:0.65rem; margin-left:6px;">ADMIN</span>' : ''}
+                                </div>
+                                <div style="font-size:0.75rem; color:var(--text-sub);">${escapeHtml(u.role || 'Trader')} • ID: <code>${escapeHtml(u.id)}</code></div>
+                            </div>
+                        </div>
+                        <span class="badge" style="background:${entryAllowed ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'}; color:${entryAllowed ? '#10b981' : '#ef4444'}; font-weight:750; font-size:0.75rem;">
+                            ${entryAllowed ? '🟢 Entries ON' : '⛔ Paused'}
+                        </span>
+                    </div>
+                    <div class="admin-trader-meta-grid">
+                        <div><span style="color:var(--text-sub);">Open Trades:</span> <strong style="color:#10b981;">${openCount}</strong></div>
+                        <div><span style="color:var(--text-sub);">Closed Trades:</span> <strong>${closedCount}</strong></div>
+                        <div><span style="color:var(--text-sub);">Monitored Capital:</span> <strong>${capitalStr}</strong></div>
+                        <div><span style="color:var(--text-sub);">Password:</span> <code style="font-size:0.75rem;">${u.password ? 'Custom / Set' : '1234'}</code></div>
+                    </div>
+                    <div class="admin-trader-actions">
+                        <button type="button" class="btn btn-primary btn-xs btn-admin-inspect" data-user-id="${u.id}" style="font-weight:750; padding:6px 12px;">
+                            👁️ Inspect Live Trades
+                        </button>
+                        ${!isUserAdmin ? `
+                            <button type="button" class="btn btn-secondary btn-xs btn-admin-toggle-entry" data-user-id="${u.id}" style="font-weight:700;">
+                                ${entryAllowed ? '🔒 Pause Entry' : '🟢 Allow Entry'}
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-xs btn-admin-reset-pw" data-user-id="${u.id}">
+                                🔑 Reset PW
+                            </button>
+                            <button type="button" class="btn btn-ghost btn-xs btn-admin-delete" data-user-id="${u.id}" style="color:#ef4444; margin-left:auto;">
+                                🗑️ Remove
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        });
+
+        if (tbody) tbody.innerHTML = tableRowsHtml || '<tr><td colspan="8" style="text-align:center; padding:20px; color:var(--text-sub);">No traders found matching search.</td></tr>';
+        if (cardsContainer) cardsContainer.innerHTML = cardsHtml || '<div style="text-align:center; padding:20px; color:var(--text-sub);">No traders found matching search.</div>';
+
+        // Attach action listeners
+        document.querySelectorAll('.btn-admin-inspect').forEach(b => {
+            b.addEventListener('click', (e) => {
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                inspectTrader(uid);
+            });
+        });
+
+        document.querySelectorAll('.btn-admin-toggle-entry').forEach(b => {
+            b.addEventListener('click', (e) => {
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                toggleTraderEntryAccess(uid);
+            });
+        });
+
+        document.querySelectorAll('.btn-admin-reset-pw').forEach(b => {
+            b.addEventListener('click', (e) => {
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                adminResetTraderPassword(uid);
+            });
+        });
+
+        document.querySelectorAll('.btn-admin-delete').forEach(b => {
+            b.addEventListener('click', (e) => {
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                adminDeleteTrader(uid);
+            });
+        });
+    }
+
+    function toggleGlobalEntryAccess() {
+        const current = isGlobalEntryAllowed();
+        const next = !current;
+        localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, next ? 'true' : 'false');
+        renderAdminPortal();
+        renderEntryAccessBanner();
+        showToast(next ? '🟢 Global trade entries are now ENABLED.' : '⛔ Global trade entries are now PAUSED for all traders.', next ? 'success' : 'warning');
+    }
+
+    function toggleTraderEntryAccess(userId) {
+        const target = usersList.find(u => u.id === userId);
+        if (!target) return;
+        target.entryAccess = target.entryAccess === false ? true : false;
+        saveUsersList();
+        renderAdminPortal();
+        if (currentUser.id === userId) {
+            renderEntryAccessBanner();
+        }
+        showToast(`Trade entries for "${target.name}" are now ${target.entryAccess ? 'ALLOWED' : 'PAUSED'}.`, 'info');
+    }
+
+    function adminResetTraderPassword(userId) {
+        const target = usersList.find(u => u.id === userId);
+        if (!target) return;
+        if (confirm(`Reset password for trader "${target.name}" to default: "1234"?`)) {
+            target.password = DEFAULT_USER_PW;
+            delete target.pin;
+            saveUsersList();
+            renderAdminPortal();
+            showToast(`Password for "${target.name}" has been reset to "1234".`, 'success');
+        }
+    }
+
+    function adminDeleteTrader(userId) {
+        const target = usersList.find(u => u.id === userId);
+        if (!target || target.id === MASTER_ADMIN_ID) return;
+        if (confirm(`Are you sure you want to delete trader profile "${target.name}" (${target.id})? Local storage data will be cleared.`)) {
+            usersList = usersList.filter(u => u.id !== userId);
+            saveUsersList();
+            try {
+                localStorage.removeItem(getUserStorageKey(userId));
+            } catch (e) {}
+            renderAdminPortal();
+            renderUserAccountsList();
+            showToast(`Profile "${target.name}" deleted.`, 'info');
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // AUTHENTICATION PORTAL (WEBSITE LOGIN & REGISTRATION)
+    // ─────────────────────────────────────────────────────────────
+    function logoutUser() {
+        // Disconnect realtime presence immediately
+        if (myPresenceRef) {
+            myPresenceRef.remove().catch(() => {});
+        }
+        updatePresenceDot(false);
+        renderPresenceChips([]);
+
+        // If inspecting, exit inspection
+        if (originalAdminUser) {
+            currentUser = originalAdminUser;
+            originalAdminUser = null;
+            adminInspectingUserId = null;
+            document.getElementById('admin-inspection-banner')?.classList.add('hidden');
+        }
+
+        // Mark session as logged out
+        localStorage.setItem(LOGGED_OUT_KEY, 'true');
+
+        // Close profile modal if open
+        document.getElementById('auth-modal')?.classList.add('hidden');
+
+        // Show login portal
+        showAuthPortal('login');
+        showToast(`Logged out from ${currentUser.name}. Journal locked.`, 'info');
+    }
+
+    function showLockScreen() {
+        showAuthPortal('login');
+    }
+
+    function showAuthPortal(tab = 'login') {
+        const overlay = document.getElementById('auth-portal-overlay');
+        if (!overlay) return;
+
+        overlay.classList.remove('hidden');
+        switchAuthTab(tab);
+
+        // Clear error messages
+        const loginErr = document.getElementById('auth-login-error');
+        const regErr = document.getElementById('auth-reg-error');
+        if (loginErr) { loginErr.textContent = ''; loginErr.classList.add('hidden'); }
+        if (regErr) { regErr.textContent = ''; regErr.classList.add('hidden'); }
+    }
+
+    function hideAuthPortal() {
+        const overlay = document.getElementById('auth-portal-overlay');
+        if (overlay) overlay.classList.add('hidden');
+    }
+
+    function switchAuthTab(tabName) {
+        const tabLoginBtn = document.getElementById('auth-tab-btn-login');
+        const tabRegBtn = document.getElementById('auth-tab-btn-register');
+        const viewLogin = document.getElementById('auth-view-login');
+        const viewReg = document.getElementById('auth-view-register');
+
+        const isLogin = tabName === 'login';
+        if (tabLoginBtn) tabLoginBtn.classList.toggle('active', isLogin);
+        if (tabRegBtn) tabRegBtn.classList.toggle('active', !isLogin);
+        if (viewLogin) viewLogin.classList.toggle('hidden', !isLogin);
+        if (viewReg) viewReg.classList.toggle('hidden', isLogin);
+
+        if (isLogin) {
+            document.getElementById('auth-login-id')?.focus();
+        } else {
+            document.getElementById('auth-reg-name')?.focus();
+        }
+    }
+
+    function initAuthPortalListeners() {
+        const tabLoginBtn = document.getElementById('auth-tab-btn-login');
+        const tabRegBtn = document.getElementById('auth-tab-btn-register');
+        const loginForm = document.getElementById('auth-login-form');
+        const regForm = document.getElementById('auth-register-form');
+        const btnTogglePwd = document.getElementById('btn-toggle-login-pwd');
+        const pwdInput = document.getElementById('auth-login-password');
+        const btnQuickAdmin = document.getElementById('btn-quick-admin-login');
+        const btnQuickGanesh = document.getElementById('btn-quick-ganesh-login');
+
+        tabLoginBtn?.addEventListener('click', () => switchAuthTab('login'));
+        tabRegBtn?.addEventListener('click', () => switchAuthTab('register'));
+
+        // Password Show/Hide Toggle
+        btnTogglePwd?.addEventListener('click', () => {
+            if (!pwdInput) return;
+            const isPassword = pwdInput.type === 'password';
+            pwdInput.type = isPassword ? 'text' : 'password';
+            btnTogglePwd.textContent = isPassword ? '🙈 Hide' : '👁️ Show';
+        });
+
+        // Quick Login Shortcuts
+        btnQuickAdmin?.addEventListener('click', () => {
+            const idInput = document.getElementById('auth-login-id');
+            if (idInput) idInput.value = MASTER_ADMIN_ID;
+            if (pwdInput) pwdInput.value = MASTER_ADMIN_PW;
+            loginForm?.requestSubmit ? loginForm.requestSubmit() : loginForm?.dispatchEvent(new Event('submit'));
+        });
+
+        btnQuickGanesh?.addEventListener('click', () => {
+            const idInput = document.getElementById('auth-login-id');
+            if (idInput) idInput.value = 'usr_ganesh';
+            if (pwdInput) pwdInput.value = DEFAULT_USER_PW;
+            loginForm?.requestSubmit ? loginForm.requestSubmit() : loginForm?.dispatchEvent(new Event('submit'));
+        });
+
+        // Login Submission
+        loginForm?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const idVal = (document.getElementById('auth-login-id')?.value || '').trim();
+            const pwdVal = (pwdInput?.value || '').trim();
+            const errEl = document.getElementById('auth-login-error');
+
+            if (!idVal || !pwdVal) {
+                if (errEl) {
+                    errEl.textContent = 'Please enter both Trader ID / Mobile and Password.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Find matching user
+            const matched = usersList.find(u => {
+                const matchId = (u.id || '').toLowerCase() === idVal.toLowerCase();
+                const matchName = (u.name || '').toLowerCase() === idVal.toLowerCase();
+                const matchAlias = (u.id === 'usr_ganesh' && idVal.toLowerCase() === 'ganesh');
+                return matchId || matchName || matchAlias;
+            });
+
+            if (!matched) {
+                if (errEl) {
+                    errEl.textContent = 'User account not found. Please check your Trader ID / Mobile or register.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Verify Password
+            const isCorrect = (matched.password && matched.password === pwdVal) ||
+                              (!matched.password && pwdVal === DEFAULT_USER_PW) ||
+                              (matched.pin && matched.pin === pwdVal);
+
+            if (!isCorrect) {
+                if (errEl) {
+                    errEl.textContent = 'Incorrect password. Please try again.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Successful Login
+            if (errEl) errEl.classList.add('hidden');
+            localStorage.setItem(LOGGED_OUT_KEY, 'false');
+
+            currentUser = matched;
+            localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+
+            hideAuthPortal();
+            updateUserProfileHeader();
+            loadState();
+            initRealtimeCloudSync();
+            checkAdminPrivileges();
+            renderEntryAccessBanner();
+            renderAll();
+
+            if (isAdmin(currentUser)) {
+                switchTab('admin');
+                renderAdminPortal();
+            } else {
+                switchTab('entry');
+            }
+
+            showToast(`Welcome back, ${currentUser.name}! Journal unlocked.`, 'success');
+        });
+
+        // Registration Submission
+        regForm?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const name = (document.getElementById('auth-reg-name')?.value || '').trim();
+            const idVal = (document.getElementById('auth-reg-id')?.value || '').trim();
+            const role = (document.getElementById('auth-reg-role')?.value || '').trim() || 'Pro Swing Trader';
+            const pwd = (document.getElementById('auth-reg-pwd')?.value || '').trim();
+            const pwdConfirm = (document.getElementById('auth-reg-pwd-confirm')?.value || '').trim();
+            const color = document.getElementById('auth-reg-color')?.value || '#3b82f6';
+            const errEl = document.getElementById('auth-reg-error');
+
+            if (!name || !idVal || !pwd) {
+                if (errEl) {
+                    errEl.textContent = 'Please fill in all required fields.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            if (pwd !== pwdConfirm) {
+                if (errEl) {
+                    errEl.textContent = 'Passwords do not match. Please re-enter.';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Check if ID is already taken
+            const cleanId = idVal.replace(/[^a-zA-Z0-9_]/g, '');
+            const existing = usersList.find(u => u.id.toLowerCase() === cleanId.toLowerCase());
+            if (existing) {
+                if (errEl) {
+                    errEl.textContent = `Login ID "${cleanId}" is already registered. Please choose another ID or login.`;
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
+
+            const newUser = {
+                id: cleanId,
+                name: name,
+                role: role,
+                password: pwd,
+                color: color,
+                entryAccess: true,
+                createdAt: Date.now()
+            };
+
+            usersList.push(newUser);
+            saveUsersList();
+
+            // Clear inputs
+            regForm.reset();
+            if (errEl) errEl.classList.add('hidden');
+
+            // Log in as new user immediately
+            localStorage.setItem(LOGGED_OUT_KEY, 'false');
+            currentUser = newUser;
+            localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+
+            hideAuthPortal();
+            updateUserProfileHeader();
+            loadState();
+            initRealtimeCloudSync();
+            checkAdminPrivileges();
+            renderEntryAccessBanner();
+            renderAll();
+
+            showToast(`Registration complete! Welcome, ${newUser.name}.`, 'success');
+        });
+    }
+
+    function initAuthSystem() {
+        const btnProfile = document.getElementById('btn-user-profile');
+        const btnQuickLogout = document.getElementById('btn-quick-logout');
+        const btnLogoutCurrent = document.getElementById('btn-logout-current-user');
+        const btnLogoutFooter = document.getElementById('btn-logout-footer');
+        const modal = document.getElementById('auth-modal');
+        const btnX = document.getElementById('btn-close-auth-modal');
+        const btnCloseFooter = document.getElementById('btn-close-auth-modal-footer');
+        const btnCreateUser = document.getElementById('btn-create-user');
+        const btnExportUser = document.getElementById('btn-export-current-user-data');
+        const btnExitInspect = document.getElementById('btn-exit-admin-inspection');
+        const btnToggleGlobal = document.getElementById('btn-toggle-global-entry');
+        const adminSearchInput = document.getElementById('admin-traders-search');
+        const btnRefreshTraders = document.getElementById('btn-refresh-admin-traders');
+
+        initAuthPortalListeners();
+
+        function openModal() {
+            renderUserAccountsList();
+            updateUserProfileHeader();
+            modal?.classList.remove('hidden');
+        }
+
+        function closeModal() {
+            modal?.classList.add('hidden');
+        }
+
+        btnProfile?.addEventListener('click', openModal);
+        btnX?.addEventListener('click', closeModal);
+        btnCloseFooter?.addEventListener('click', closeModal);
+
+        modal?.addEventListener('click', (e) => {
+            if (e.target === modal) closeModal();
+        });
+
+        // Logout Triggers
+        [btnQuickLogout, btnLogoutCurrent, btnLogoutFooter].forEach(btn => {
+            btn?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                logoutUser();
+            });
+        });
+
+        // Admin Controls Listeners
+        btnExitInspect?.addEventListener('click', () => {
+            exitAdminInspection();
+        });
+
+        btnToggleGlobal?.addEventListener('click', () => {
+            toggleGlobalEntryAccess();
+        });
+
+        adminSearchInput?.addEventListener('input', (e) => {
+            renderAdminTradersList(e.target.value);
+        });
+
+        btnRefreshTraders?.addEventListener('click', () => {
+            const term = adminSearchInput ? adminSearchInput.value : '';
+            renderAdminTradersList(term);
+            renderAdminPortal();
+            showToast('Refreshed traders directory.', 'info');
+        });
+
+        btnCreateUser?.addEventListener('click', () => {
+            const nameInput = document.getElementById('new-user-name');
+            const roleInput = document.getElementById('new-user-role');
+            const pinInput = document.getElementById('new-user-pin');
+            const colorInput = document.getElementById('new-user-color');
+
+            const name = (nameInput?.value || '').trim();
+            const role = (roleInput?.value || '').trim() || 'Pro Swing Trader';
+            const password = (pinInput?.value || '').trim() || DEFAULT_USER_PW;
+            const color = colorInput?.value || '#3b82f6';
+
+            if (!name) {
+                showToast('Please enter a Trader Name or Strategy Account name.', 'warning');
+                nameInput?.focus();
+                return;
+            }
+
+            const cleanId = 'usr_' + name.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 15) + '_' + Math.random().toString(36).substring(2, 6);
+            const newUser = {
+                id: cleanId,
+                name: name,
+                role: role,
+                color: color,
+                password: password,
+                entryAccess: true,
+                createdAt: Date.now()
+            };
+
+            usersList.push(newUser);
+            saveUsersList();
+
+            if (nameInput) nameInput.value = '';
+            if (roleInput) roleInput.value = '';
+            if (pinInput) pinInput.value = '';
+
+            showToast(`Trader profile "${name}" created!`, 'success');
+            switchUser(newUser.id);
+            closeModal();
+        });
+
+        btnExportUser?.addEventListener('click', () => {
+            const exportData = {
+                user: currentUser,
+                trades: state.trades,
+                capitalLedger: state.capitalLedger,
+                settings: state.settings,
+                customSetups: state.customSetups,
+                customMistakes: state.customMistakes,
+                marketShwas: state.marketShwas,
+                exportedAt: new Date().toISOString()
+            };
+            const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `swing_journal_${currentUser.id}_${new Date().toISOString().split('T')[0]}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast(`Exported all data for ${currentUser.name}!`, 'success');
+        });
+    }
+
     let charts = {
         equityCurve: null,
         rDistribution: null,
@@ -152,7 +1145,15 @@
 
     function loadState() {
         try {
-            const raw = localStorage.getItem(STORAGE_KEY);
+            const userKey = getUserStorageKey(currentUser.id);
+            let raw = localStorage.getItem(userKey);
+            // Backward compatibility migration for Ganesh
+            if (!raw && currentUser.id === 'usr_ganesh') {
+                raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    localStorage.setItem(userKey, raw);
+                }
+            }
             if (raw) {
                 const parsed = JSON.parse(raw);
                 state.trades = parsed.trades || [];
@@ -161,16 +1162,21 @@
                 state.customSetups = parsed.customSetups && parsed.customSetups.length ? parsed.customSetups : [...DEFAULT_SETUPS];
                 state.customMistakes = parsed.customMistakes && parsed.customMistakes.length ? parsed.customMistakes : [...DEFAULT_MISTAKES];
                 state.marketShwas = parsed.marketShwas || getDefaultMarketShwas();
+                state.lastModified = parsed.lastModified || Date.now();
 
                 if (['cyberpunk', 'sapphire', 'emerald', 'sunset', 'amethyst', 'obsidian'].includes(state.settings.theme)) {
                     state.settings.theme = 'slate-calm';
                 }
             } else {
+                state.trades = [];
                 state.capitalLedger = [
-                    { id: 'cap_' + Date.now(), date: new Date().toISOString().split('T')[0], desc: 'Initial Trading Capital', amount: 500000 }
+                    { id: 'cap_' + Date.now(), date: new Date().toISOString().split('T')[0], desc: `${currentUser.name} Starting Capital`, amount: 500000 }
                 ];
                 state.marketShwas = getDefaultMarketShwas();
-                loadDemoData(true);
+                state.lastModified = Date.now();
+                if (currentUser.id === 'usr_ganesh') {
+                    loadDemoData(true);
+                }
             }
             if (!state.marketShwas) {
                 state.marketShwas = getDefaultMarketShwas();
@@ -230,9 +1236,96 @@
     let cloudPollInterval = null;
 
     let cloudConfig = {
-        syncUrl: '',
+        syncUrl: 'https://ganesh-journal-default-rtdb.firebaseio.com/',
         autoSync: true
     };
+
+    let presenceConnectedRef = null;
+    let myPresenceRef = null;
+    let allPresenceRef = null;
+
+    function renderPresenceChips(devices) {
+        const chip = document.getElementById('presence-device-chip');
+        if (!chip) return;
+        if (!devices || devices.length === 0) {
+            chip.innerHTML = '⚡ 1 Device (Local)';
+            chip.style.background = 'rgba(148, 163, 184, 0.15)';
+            chip.style.color = 'var(--text-sub)';
+            chip.style.borderColor = 'var(--border-card)';
+            return;
+        }
+        const hasMobile = devices.some(d => d.device === 'mobile' || (d.label && d.label.includes('Mobile')));
+        const hasDesktop = devices.some(d => d.device === 'desktop' || (d.label && d.label.includes('Desktop')));
+
+        let labelText = '';
+        if (devices.length === 1) {
+            labelText = hasMobile ? '📱 Mobile Live' : '💻 Desktop Live';
+        } else if (hasMobile && hasDesktop) {
+            labelText = `📱 Mobile + 💻 Desktop Live (${devices.length})`;
+        } else {
+            labelText = `⚡ ${devices.length} Devices Live`;
+        }
+
+        chip.innerHTML = labelText;
+        chip.style.background = 'rgba(16, 185, 129, 0.14)';
+        chip.style.color = '#10b981';
+        chip.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+    }
+
+    function updatePresenceDot(isOnline) {
+        const dot = document.getElementById('presence-dot');
+        if (dot) {
+            dot.className = 'presence-pulse-dot ' + (isOnline ? 'online' : 'offline');
+            dot.title = isOnline ? 'Realtime Connected & Active' : 'Offline';
+        }
+    }
+
+    function initPresenceTracking(db) {
+        try {
+            if (!db || !window.firebase) return;
+            const deviceId = getDeviceId();
+            const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+            const deviceLabel = isMobile ? '📱 Mobile' : '💻 Desktop';
+
+            if (myPresenceRef) {
+                myPresenceRef.remove().catch(() => {});
+            }
+            if (presenceConnectedRef) {
+                presenceConnectedRef.off();
+            }
+            if (allPresenceRef) {
+                allPresenceRef.off();
+            }
+
+            presenceConnectedRef = db.ref('.info/connected');
+            myPresenceRef = db.ref(`presence/${currentUser.id}/${deviceId}`);
+            allPresenceRef = db.ref(`presence/${currentUser.id}`);
+
+            presenceConnectedRef.on('value', (snap) => {
+                if (snap.val() === true) {
+                    myPresenceRef.onDisconnect().remove();
+                    myPresenceRef.set({
+                        deviceId: deviceId,
+                        device: isMobile ? 'mobile' : 'desktop',
+                        label: deviceLabel,
+                        userName: currentUser.name,
+                        timestamp: firebase.database.ServerValue.TIMESTAMP
+                    });
+                    updatePresenceDot(true);
+                } else {
+                    updatePresenceDot(false);
+                }
+            });
+
+            allPresenceRef.on('value', (snap) => {
+                const data = snap.val() || {};
+                const devices = Object.values(data);
+                renderPresenceChips(devices);
+            });
+        } catch (e) {
+            console.warn('Presence tracking notice:', e);
+        }
+    }
 
     function loadCloudConfig() {
         try {
@@ -249,7 +1342,13 @@
                     }
                 }
             }
-        } catch (e) {}
+            // Ensure pre-configured default Firebase database URL
+            if (!cloudConfig.syncUrl) {
+                cloudConfig.syncUrl = 'https://ganesh-journal-default-rtdb.firebaseio.com/';
+            }
+        } catch (e) {
+            cloudConfig.syncUrl = 'https://ganesh-journal-default-rtdb.firebaseio.com/';
+        }
     }
 
     function saveCloudConfig() {
@@ -296,7 +1395,6 @@
         }
 
         // 1. GitHub Gist URL
-        // e.g. https://gist.github.com/username/a1b2c3d4e5 or https://api.github.com/gists/a1b2c3d4e5
         const gistMatch = url.match(/(?:gist\.github\.com\/[^\/]+\/|api\.github\.com\/gists\/)([a-f0-9]{15,40})/i);
         if (gistMatch) {
             const gistId = gistMatch[1];
@@ -311,7 +1409,6 @@
         }
 
         // 2. npoint.io URL (Zero-config free JSON database)
-        // e.g. https://www.npoint.io/docs/xxxxxx or https://api.npoint.io/xxxxxx
         if (/npoint\.io/i.test(url)) {
             const npointId = url.split('/').filter(Boolean).pop().replace(/\.json$/i, '');
             return {
@@ -326,22 +1423,22 @@
         // 3. Firebase Realtime Database
         const isFirebase = /firebaseio\.com|firebasedatabase\.app/i.test(url);
         if (isFirebase) {
-            // Normalize Firebase URL: ensure it points to a .json endpoint
             let clean = url.replace(/\/+$/, '');
-            if (!clean.endsWith('.json')) {
-                const pathParts = clean.split('://')[1].split('/');
-                if (pathParts.length === 1) {
-                    clean += '/journal_data.json';
-                } else {
-                    clean += '.json';
-                }
-            }
             const urlObj = new URL(clean);
             const rootDomain = `${urlObj.protocol}//${urlObj.host}`;
-            const pathName = urlObj.pathname.replace(/^\/+/, '').replace(/\.json$/i, '') || 'journal_data';
+            
+            // Partition database by active trader user ID
+            let pathName = urlObj.pathname.replace(/^\/+/, '').replace(/\.json$/i, '');
+            if (!pathName || pathName === 'journal_data') {
+                pathName = `users/${currentUser.id}/journal_data`;
+            } else if (!pathName.startsWith('users/')) {
+                pathName = `users/${currentUser.id}/${pathName}`;
+            }
+
+            const restUrl = `${rootDomain}/${pathName}.json`;
 
             return {
-                restUrl: clean,
+                restUrl: restUrl,
                 isFirebase: true,
                 isGist: false,
                 firebaseUrl: rootDomain,
@@ -349,7 +1446,7 @@
             };
         }
 
-        // 4. Generic JSON Endpoint (jsonbin.io, cloudflare worker, mockapi, etc.)
+        // 4. Generic JSON Endpoint
         return {
             restUrl: url,
             isFirebase: false,
@@ -375,7 +1472,7 @@
         updateCloudStatusUI('syncing', 'Connecting to Cloud Database...');
 
         try {
-            // If Firebase URL and SDK is present, initialize Realtime listener
+            // If Firebase URL and SDK is present, initialize Realtime listener & Google Docs presence
             if (endpoint.isFirebase && window.firebase && typeof window.firebase.initializeApp === 'function') {
                 try {
                     let app;
@@ -389,9 +1486,18 @@
                     }
 
                     const db = firebase.database(app);
+
+                    // Clean up existing listener before rebinding
+                    if (cloudDbRef) {
+                        cloudDbRef.off();
+                    }
+
                     cloudDbRef = db.ref(endpoint.firebasePath);
 
-                    // Live real-time listener
+                    // Initialize Google Docs style live presence
+                    initPresenceTracking(db);
+
+                    // Live real-time listener (Google Docs-style live auto update across devices)
                     cloudDbRef.on('value', (snapshot) => {
                         if (isCloudPushing) return;
                         const remoteData = snapshot.val();
@@ -408,7 +1514,8 @@
                                 state.marketShwas = remoteData.marketShwas || state.marketShwas;
                                 state.lastModified = remoteMod;
 
-                                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                                const userKey = getUserStorageKey(currentUser.id);
+                                const payload = {
                                     trades: state.trades,
                                     capitalLedger: state.capitalLedger,
                                     settings: state.settings,
@@ -416,7 +1523,11 @@
                                     customMistakes: state.customMistakes,
                                     marketShwas: state.marketShwas,
                                     lastModified: state.lastModified
-                                }));
+                                };
+                                localStorage.setItem(userKey, JSON.stringify(payload));
+                                if (currentUser.id === 'usr_ganesh') {
+                                    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+                                }
 
                                 renderAll();
                                 updateCloudStatusUI('online', `Live synchronized from cloud (${new Date(remoteMod).toLocaleTimeString()}).`);
@@ -779,7 +1890,11 @@
                 marketShwas: state.marketShwas,
                 lastModified: state.lastModified
             };
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            const userKey = getUserStorageKey(currentUser.id);
+            localStorage.setItem(userKey, JSON.stringify(payload));
+            if (currentUser.id === 'usr_ganesh') {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            }
 
             if (triggerCloud && cloudConfig.autoSync && cloudConfig.syncUrl) {
                 if (cloudSyncDebounceTimer) clearTimeout(cloudSyncDebounceTimer);
@@ -3427,6 +4542,9 @@
             }
         }
 
+        // Render Mobile Adaptive Cards for FII/DII Cash Flow
+        renderFiiDiiMobileCards(aggregatedRows, currentFiiDiiTimeframe);
+
         // Update Chart Headers
         const chartTitle = document.getElementById('shwas-fii-dii-chart-title');
         const chartSub = document.getElementById('shwas-fii-dii-chart-sub');
@@ -3696,6 +4814,166 @@
         renderShwasCharts();
     }
 
+    function renderFiiDiiMobileCards(aggregatedRows, currentFiiDiiTimeframe) {
+        const container = document.getElementById('fii-dii-cards-container');
+        if (!container) return;
+
+        if (!aggregatedRows || aggregatedRows.length === 0) {
+            container.innerHTML = `<div style="text-align:center; padding:16px; color:var(--text-sub);">No cash volume history recorded for ${currentFiiDiiTimeframe} view.</div>`;
+            return;
+        }
+
+        const isDaily = currentFiiDiiTimeframe === 'daily';
+
+        container.innerHTML = aggregatedRows.map(h => {
+            const fn = Number(h.fiiNetCr) || 0;
+            const dn = Number(h.diiNetCr) || 0;
+            const cn = fn + dn;
+
+            let sentimentBadge = '🟢 Dual Inflow';
+            let sentimentBg = 'rgba(16,185,129,0.15)';
+            let sentimentColor = '#10b981';
+
+            if (fn >= 0 && dn >= 0) {
+                sentimentBadge = '🟢 Dual Inflow';
+                sentimentBg = 'rgba(16,185,129,0.15)';
+                sentimentColor = '#10b981';
+            } else if (dn > 0 && fn < 0 && cn >= 0) {
+                sentimentBadge = '🟡 DII Absorption';
+                sentimentBg = 'rgba(245,158,11,0.15)';
+                sentimentColor = '#f59e0b';
+            } else if (fn < 0 && dn < 0) {
+                sentimentBadge = '🔴 Dual Outflow';
+                sentimentBg = 'rgba(239,68,68,0.15)';
+                sentimentColor = '#ef4444';
+            } else {
+                sentimentBadge = cn >= 0 ? '🟢 Net Positive' : '🔴 Net Negative';
+                sentimentBg = cn >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)';
+                sentimentColor = cn >= 0 ? '#10b981' : '#ef4444';
+            }
+
+            return `
+                <div class="mob-fiidii-card" data-period="${h.periodKey}">
+                    <div class="mob-card-badge-row">
+                        <span class="mono" style="font-weight:800; font-size:0.92rem; color:var(--text-main);">📅 ${h.periodLabel || h.periodKey || '—'}</span>
+                        <span class="badge" style="background:${sentimentBg}; color:${sentimentColor}; font-size:0.72rem; padding:3px 8px;">${sentimentBadge}</span>
+                    </div>
+                    <div class="mob-metric-grid">
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">FII Net</span>
+                            <span class="mob-grid-value ${fn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(fn)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">DII Net</span>
+                            <span class="mob-grid-value ${dn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(dn)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Combined</span>
+                            <span class="mob-grid-value ${cn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(cn)}</span>
+                        </div>
+                    </div>
+                    ${isDaily ? `
+                    <div class="mob-card-actions">
+                        <button class="mob-action-btn btn-edit-fii-row" data-date="${h.periodKey}">✏️ Edit</button>
+                        <button class="mob-action-btn btn-danger-action btn-del-fii-row" data-date="${h.periodKey}">🗑️ Delete</button>
+                    </div>
+                    ` : ''}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderShwasHistoryCards() {
+        const container = document.getElementById('shwas-history-cards-container');
+        if (!container) return;
+
+        const history = state.marketShwas?.history || [];
+        if (history.length === 0) {
+            container.innerHTML = `<div style="text-align:center; padding:16px; color:var(--text-sub);">No daily breadth entries recorded yet.</div>`;
+            return;
+        }
+
+        container.innerHTML = history.map(item => {
+            const isUptrend = item.regime.includes('Uptrend');
+            const isCorrection = item.regime.includes('Correction');
+            const badgeBg = isUptrend ? '#10b981' : (isCorrection ? '#ef4444' : '#f59e0b');
+            const netNhnlSign = item.netNhnl >= 0 ? '+' : '';
+            const net15Sign = item.net15hl >= 0 ? '+' : '';
+
+            const fn = Number(item.fiiNetCr) || 0;
+            const dn = Number(item.diiNetCr) || 0;
+            const cn = fn + dn;
+
+            return `
+                <div class="mob-shwas-card" data-id="${item.id}">
+                    <div class="mob-card-badge-row">
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span class="mono" style="font-weight:800; font-size:0.92rem;">📅 ${item.date}</span>
+                            <span class="badge" style="background:${badgeBg}; color:#fff; font-size:0.72rem;">${escapeHtml(item.regime)}</span>
+                        </div>
+                        <span class="mono" style="font-weight:800; font-size:0.95rem; color:var(--text-main);">Health: ${item.healthScore}%</span>
+                    </div>
+                    <div class="mob-metric-grid">
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">FII Net</span>
+                            <span class="mob-grid-value ${fn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(fn)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">DII Net</span>
+                            <span class="mob-grid-value ${dn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(dn)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Combined</span>
+                            <span class="mob-grid-value ${cn >= 0 ? 'text-win' : 'text-loss'}">${formatCrores(cn)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">> 20 DMA</span>
+                            <span class="mob-grid-value">${Number(item.pct20dma).toFixed(1)}%</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">> 50 DMA</span>
+                            <span class="mob-grid-value text-win">${Number(item.pct50dma).toFixed(1)}%</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">> 200 DMA</span>
+                            <span class="mob-grid-value">${Number(item.pct200dma).toFixed(1)}%</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Net NH-NL</span>
+                            <span class="mob-grid-value ${item.netNhnl >= 0 ? 'text-win' : 'text-loss'}">${netNhnlSign}${item.netNhnl}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Action Posture</span>
+                            <span class="mob-grid-value" style="font-size:0.75rem;">${escapeHtml(item.exposure || '100% Sizing')}</span>
+                        </div>
+                    </div>
+                    ${item.notes ? `
+                    <div style="font-size:0.78rem; color:var(--text-sub); background:var(--bg-sub); padding:6px 10px; border-radius:var(--radius-sm); border:1px solid var(--border-card);">
+                        📝 ${escapeHtml(item.notes)}
+                    </div>
+                    ` : ''}
+                    <div class="mob-card-actions">
+                        <button class="mob-action-btn btn-danger-action btn-delete-shwas-mob" data-id="${item.id}">
+                            🗑️ Delete Breadth Entry
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        container.querySelectorAll('.btn-delete-shwas-mob').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.currentTarget.getAttribute('data-id');
+                if (confirm('Are you sure you want to delete this historical breadth entry?')) {
+                    state.marketShwas.history = state.marketShwas.history.filter(h => h.id !== id);
+                    saveState();
+                    renderMarketShwas();
+                    showToast('Historical breadth entry deleted.', 'info');
+                }
+            });
+        });
+    }
+
     function renderShwasHistoryTable() {
         const tbody = document.getElementById('shwas-history-tbody');
         if (!tbody) return;
@@ -3703,6 +4981,7 @@
         const history = state.marketShwas?.history || [];
         if (history.length === 0) {
             tbody.innerHTML = `<tr><td colspan="15" style="text-align:center; padding:20px; color:var(--text-sub);">No daily breadth entries recorded yet. Click "+ Add EOD Breadth Entry" to begin tracking.</td></tr>`;
+            renderShwasHistoryCards();
             return;
         }
 
@@ -3752,6 +5031,9 @@
                 }
             });
         });
+
+        // Also render Mobile Adaptive Cards
+        renderShwasHistoryCards();
     }
 
     function renderShwasCharts() {
@@ -4072,28 +5354,29 @@
             });
         });
 
-        // Table In-line Edit and Delete Actions
-        const miniTbody = document.getElementById('fii-dii-mini-tbody');
-        miniTbody?.addEventListener('click', (e) => {
-            const editBtn = e.target.closest('.btn-edit-fii-row');
-            if (editBtn) {
-                const date = editBtn.getAttribute('data-date');
-                if (date && typeof window.openFiiDirectModal === 'function') {
-                    window.openFiiDirectModal(date);
+        // Table & Mobile Cards In-line Edit and Delete Actions
+        [document.getElementById('fii-dii-mini-tbody'), document.getElementById('fii-dii-cards-container')].forEach(container => {
+            container?.addEventListener('click', (e) => {
+                const editBtn = e.target.closest('.btn-edit-fii-row');
+                if (editBtn) {
+                    const date = editBtn.getAttribute('data-date');
+                    if (date && typeof window.openFiiDirectModal === 'function') {
+                        window.openFiiDirectModal(date);
+                    }
+                    return;
                 }
-                return;
-            }
 
-            const delBtn = e.target.closest('.btn-del-fii-row');
-            if (delBtn) {
-                const date = delBtn.getAttribute('data-date');
-                if (date && confirm(`Are you sure you want to delete the FII/DII entry for ${date}?`)) {
-                    state.marketShwas.history = state.marketShwas.history.filter(h => h.date !== date);
-                    saveState();
-                    renderMarketShwas();
-                    showToast(`Entry for ${date} removed.`, 'info');
+                const delBtn = e.target.closest('.btn-del-fii-row');
+                if (delBtn) {
+                    const date = delBtn.getAttribute('data-date');
+                    if (date && confirm(`Are you sure you want to delete the FII/DII entry for ${date}?`)) {
+                        state.marketShwas.history = state.marketShwas.history.filter(h => h.date !== date);
+                        saveState();
+                        renderMarketShwas();
+                        showToast(`Entry for ${date} removed.`, 'info');
+                    }
                 }
-            }
+            });
         });
 
         // Initialize Dedicated FII / DII Direct Editor Modal
@@ -4817,6 +6100,11 @@
         if (form) {
             form.addEventListener('submit', async (e) => {
                 e.preventDefault();
+
+                if (!isEntryAllowed()) {
+                    showToast('⛔ Trade entries are currently disabled by Admin.', 'error');
+                    return;
+                }
 
                 const stock = document.getElementById('entry-stock')?.value?.toUpperCase()?.trim();
                 const buyDate = document.getElementById('entry-buy-date')?.value || new Date().toISOString().split('T')[0];
@@ -6354,7 +7642,57 @@
         tbody.innerHTML = html;
         if (totalEl) totalEl.textContent = formatCurrency(total);
 
+        // Render Mobile Cards for Capital Ledger
+        renderCapitalLedgerCards();
+
         document.querySelectorAll('.btn-delete-capital').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.currentTarget.getAttribute('data-id');
+                if (state.capitalLedger.length <= 1) {
+                    showToast('You must have at least one starting capital entry.', 'error');
+                    return;
+                }
+                state.capitalLedger = state.capitalLedger.filter(c => c.id !== id);
+                saveState();
+                renderCapitalLedger();
+                renderSummaryBar();
+                showToast('Capital entry removed.', 'success');
+            });
+        });
+    }
+
+    function renderCapitalLedgerCards() {
+        const container = document.getElementById('capital-ledger-cards-container');
+        if (!container) return;
+
+        if (!state.capitalLedger || state.capitalLedger.length === 0) {
+            container.innerHTML = `<div style="text-align:center; padding:16px; color:var(--text-sub);">No capital entries recorded yet.</div>`;
+            return;
+        }
+
+        container.innerHTML = state.capitalLedger.map(entry => {
+            const amt = Number(entry.amount) || 0;
+            return `
+                <div class="mob-ledger-card" data-id="${entry.id}">
+                    <div class="mob-card-badge-row">
+                        <span class="mono" style="font-weight:750; font-size:0.85rem; color:var(--text-sub);">📅 ${entry.date}</span>
+                        <span class="badge ${amt >= 0 ? 'badge-win' : 'badge-loss'}" style="font-size:0.85rem; font-weight:800; background:${amt >= 0 ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)'}; color:${amt >= 0 ? '#10b981' : '#ef4444'};">
+                            ${amt >= 0 ? '+' : ''}${formatCurrency(amt)}
+                        </span>
+                    </div>
+                    <div style="font-weight:750; font-size:0.92rem; color:var(--text-main);">
+                        ${escapeHtml(entry.desc)}
+                    </div>
+                    <div class="mob-card-actions">
+                        <button class="mob-action-btn btn-danger-action btn-delete-capital-mob" data-id="${entry.id}">
+                            🗑️ Delete Entry
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        container.querySelectorAll('.btn-delete-capital-mob').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 if (state.capitalLedger.length <= 1) {
@@ -6894,6 +8232,12 @@
         if (tabId === 'shwas') {
             setTimeout(() => renderMarketShwas(), 50);
         }
+        if (tabId === 'admin') {
+            setTimeout(() => renderAdminPortal(), 50);
+        }
+        if (tabId === 'entry') {
+            renderEntryAccessBanner();
+        }
 
         // Scroll to top on tab switch for smooth mobile navigation
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -6966,11 +8310,18 @@
         renderAnalyticsCharts();
         renderCapitalLedger();
         renderMarketShwas();
+        renderEntryAccessBanner();
+        checkAdminPrivileges();
+        if (isAdmin(currentUser)) {
+            renderAdminPortal();
+        }
     }
 
     async function init() {
         await initIndexedDB();
+        loadUsersSystem();
         loadState();
+        initAuthSystem();
         initThemeAndFontControls();
         initTabs();
         initViewModeToggles();
@@ -7019,7 +8370,15 @@
         const entryDateEl = document.getElementById('entry-buy-date');
         if (entryDateEl) entryDateEl.value = new Date().toISOString().split('T')[0];
 
+        checkAdminPrivileges();
+        renderEntryAccessBanner();
         renderAll();
+
+        // Check if user was previously logged out
+        const isLoggedOut = localStorage.getItem('swing_journal_is_logged_out_v1') === 'true';
+        if (isLoggedOut) {
+            showAuthPortal('login');
+        }
     }
 
     if (document.readyState === 'loading') {

@@ -14,12 +14,30 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Firebase Realtime Database SDK (Official Compat) -->
+    <!-- Firebase Realtime Database & Auth SDK (Official Compat) -->
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <link rel="stylesheet" href="index.css">
 </head>
 <body data-theme="slate-calm" data-font-size="comfortable">
+
+<!-- ═══════════════ MASTER ADMIN LIVE INSPECTION BANNER (STICKY) ═══════════════ -->
+<div id="admin-inspection-banner" class="admin-inspection-banner hidden">
+    <div class="admin-inspection-container">
+        <div class="admin-inspection-info">
+            <span class="admin-badge-pulse">👑 ADMIN INSPECTION MODE</span>
+            <span class="admin-inspection-text">
+                Viewing Live Workspace of: <strong id="admin-inspecting-user-name">Ganesh</strong> <code id="admin-inspecting-user-id">(usr_ganesh)</code>
+            </span>
+        </div>
+        <div class="admin-inspection-actions">
+            <button type="button" class="btn btn-warning btn-sm" id="btn-exit-admin-inspection">
+                🔙 Exit Inspection &amp; Return to Admin Portal
+            </button>
+        </div>
+    </div>
+</div>
 
 <div class="app">
 
@@ -37,8 +55,26 @@
             </div>
         </div>
 
-        <!-- Quick Controls Toolbar: Cloud Sync + Light/Dark Toggle + Themes + Font Zoom -->
+        <!-- Quick Controls Toolbar: Multi-User Profile + Google Docs Presence + Cloud Sync + Light/Dark Toggle + Themes + Font Zoom -->
         <div class="header-controls-toolbar">
+            <!-- Active Trader Profile & Account Switcher Chip -->
+            <button id="btn-user-profile" class="btn-user-profile" title="Trader Account & Multi-User Switcher">
+                <span class="user-avatar" id="user-avatar-badge">G</span>
+                <span class="user-name" id="header-user-name">Ganesh</span>
+                <span class="presence-pulse-dot online" id="presence-dot" title="Active"></span>
+            </button>
+
+            <!-- Quick Logout / Lock Profile Button -->
+            <button id="btn-quick-logout" class="btn-quick-logout" title="Logout / Lock Trader Session">
+                <span>🚪</span>
+                <span class="logout-label-text">Logout</span>
+            </button>
+
+            <!-- Google Docs-Style Realtime Active Collaborators / Devices Stack -->
+            <div id="live-presence-stack" class="live-presence-stack" title="Google Docs Live Presence: Realtime Devices Connected">
+                <span class="presence-device-chip" id="presence-device-chip">⚡ 1 Device Live</span>
+            </div>
+
             <!-- Realtime Cloud Sync Button & Status -->
             <button id="btn-open-cloud-sync" class="btn-cloud-status" title="Configure Realtime Database & Multi-Device Live Sync">
                 <span class="cloud-status-dot offline" id="cloud-status-dot"></span>
@@ -151,10 +187,25 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>Ledger &amp; Settings</span>
         </button>
+        <button class="tab-btn admin-only-tab hidden" data-tab="admin" id="tab-btn-admin">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+            <span>👑 Admin Portal</span>
+        </button>
     </nav>
 
     <!-- ═══════════════ TAB 1: NEW TRADE ENTRY ═══════════════ -->
     <section id="content-entry" class="tab-content active">
+        <!-- Admin Trade Entry Access Disabled Alert Banner -->
+        <div id="entry-access-disabled-banner" class="entry-disabled-alert hidden">
+            <div class="entry-disabled-alert-icon">⛔</div>
+            <div class="entry-disabled-alert-content">
+                <h4 style="margin:0 0 4px 0; font-size:1.02rem; font-weight:800; color:#ef4444;">Trade Entries Temporarily Disabled by Desk Admin</h4>
+                <p style="margin:0; font-size:0.85rem; color:var(--text-sub); line-height:1.5;">
+                    New trade submissions are currently paused by the Master Admin desk. All open and closed trade monitoring remain fully accessible.
+                </p>
+            </div>
+        </div>
+
         <div class="entry-layout">
             <div class="entry-form-card">
                 <h2 class="section-title">
@@ -762,6 +813,8 @@
                         </thead>
                         <tbody id="fii-dii-mini-tbody"></tbody>
                     </table>
+                    <!-- Mobile Adaptive Cards for FII/DII Cash Flow -->
+                    <div class="mobile-trade-cards-container" id="fii-dii-cards-container"></div>
                 </div>
             </div>
         </div>
@@ -998,6 +1051,9 @@
                     <tbody id="shwas-history-tbody"></tbody>
                 </table>
             </div>
+
+            <!-- Mobile Adaptive Cards for Market Shwas History -->
+            <div class="mobile-trade-cards-container" id="shwas-history-cards-container"></div>
         </div>
     </section>
 
@@ -1298,6 +1354,8 @@
                         </tfoot>
                     </table>
                 </div>
+                <!-- Mobile Adaptive Cards for Capital Ledger -->
+                <div class="mobile-trade-cards-container" id="capital-ledger-cards-container"></div>
                 <button class="btn btn-secondary btn-sm mt-md" id="btn-add-capital">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
                     Add Capital Entry / Deposit
@@ -1373,6 +1431,138 @@
                     </button>
                 </div>
                 <p class="form-hint mt-sm">Demo data populates 12+ realistic swing trades with notes, R-multiples, and mistake tags for immediate preview.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- ═══════════════ TAB 7: MASTER ADMIN PORTAL ═══════════════ -->
+    <section id="content-admin" class="tab-content">
+        <!-- Admin Desk Hero Summary Banner -->
+        <div class="admin-hero-banner">
+            <div class="admin-hero-left">
+                <div class="admin-crown-badge">👑</div>
+                <div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h2 style="margin:0; font-size:1.4rem; font-weight:800; color:var(--text-main);">Desk Master Admin Portal</h2>
+                        <span class="badge" style="background:#ef4444; color:#fff; font-weight:800; font-size:0.75rem; padding:3px 10px;">MASTER AUTHORITY</span>
+                    </div>
+                    <p style="margin:4px 0 0 0; font-size:0.86rem; color:var(--text-sub);">
+                        Centralized multi-trader management, global trade entry killswitch, and live trader portfolio inspection.
+                    </p>
+                </div>
+            </div>
+            <div class="admin-desk-id-badge">
+                <span style="font-size:0.75rem; color:var(--text-sub); font-weight:600; text-transform:uppercase;">Admin ID / Mobile</span>
+                <span style="font-size:1.15rem; font-weight:800; color:var(--accent-primary); font-family:var(--font-mono);">9226979531</span>
+            </div>
+        </div>
+
+        <!-- Admin Desk Top Metrics -->
+        <div class="admin-metrics-grid">
+            <div class="stat-card">
+                <div class="stat-icon" style="background:rgba(59, 130, 246, 0.15); color:#3b82f6;">👥</div>
+                <div class="stat-content">
+                    <span class="stat-label">Registered Traders</span>
+                    <span class="stat-value" id="admin-stat-traders-count">0</span>
+                    <span class="stat-sub">Active Accounts</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon" style="background:rgba(16, 185, 129, 0.15); color:#10b981;">📈</div>
+                <div class="stat-content">
+                    <span class="stat-label">Total Desk Trades</span>
+                    <span class="stat-value" id="admin-stat-total-trades">0</span>
+                    <span class="stat-sub" id="admin-stat-open-trades">0 Open Positions</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon" style="background:rgba(245, 158, 11, 0.15); color:#f59e0b;">💰</div>
+                <div class="stat-content">
+                    <span class="stat-label">Monitored Capital</span>
+                    <span class="stat-value" id="admin-stat-total-capital">₹0</span>
+                    <span class="stat-sub">Across All Traders</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon" style="background:rgba(239, 68, 68, 0.15); color:#ef4444;">🛡️</div>
+                <div class="stat-content">
+                    <span class="stat-label">Desk Entry Status</span>
+                    <span class="stat-value" id="admin-stat-entry-status" style="font-size:1.1rem; color:#10b981;">Active</span>
+                    <span class="stat-sub" id="admin-stat-entry-sub">Entries Allowed</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Master Trade Entry Killswitch Card -->
+        <div class="admin-card mb-lg">
+            <div class="admin-card-header">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <div style="font-size:1.6rem;">⚡</div>
+                    <div>
+                        <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:var(--text-main);">Trade Entry Access Killswitch</h3>
+                        <p style="margin:2px 0 0 0; font-size:0.82rem; color:var(--text-sub);">
+                            Instantly enable or disable new trade entries across the entire trading desk.
+                        </p>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <span class="admin-status-pill active" id="admin-global-entry-badge">🟢 Entries ON (Active)</span>
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-toggle-global-entry" style="font-weight:800; min-width:140px;">
+                        ⛔ Turn OFF Entries
+                    </button>
+                </div>
+            </div>
+            <div class="admin-card-body" style="font-size:0.83rem; color:var(--text-sub); line-height:1.5;">
+                <p style="margin:0;">
+                    When turned <strong>OFF</strong>, traders cannot submit new swing trade entries on Tab 1. Existing open trades and analytics can still be viewed and monitored safely. Individual trader killswitches can also be toggled below.
+                </p>
+            </div>
+        </div>
+
+        <!-- Registered Traders Directory & Live Portfolio Inspection -->
+        <div class="admin-card">
+            <div class="admin-card-header" style="flex-wrap:wrap; gap:12px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span style="font-size:1.4rem;">👥</span>
+                    <div>
+                        <h3 style="margin:0; font-size:1.1rem; font-weight:800; color:var(--text-main);">All Registered Traders &amp; Live Portfolios</h3>
+                        <p style="margin:2px 0 0 0; font-size:0.82rem; color:var(--text-sub);">
+                            Inspect any trader's live open positions, toggle trade entry permissions, or manage passwords.
+                        </p>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <input type="text" id="admin-traders-search" class="form-input form-input-sm" placeholder="🔍 Search trader name or ID..." style="max-width:240px; font-size:0.84rem;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-admin-traders">
+                        🔄 Refresh
+                    </button>
+                </div>
+            </div>
+
+            <!-- Desktop Traders Table View -->
+            <div class="table-container admin-traders-table-wrap">
+                <table class="data-table" id="admin-traders-table">
+                    <thead>
+                        <tr>
+                            <th>Trader</th>
+                            <th>Login ID / Mobile</th>
+                            <th>Role / Desk</th>
+                            <th>Entry Access</th>
+                            <th>Open Trades</th>
+                            <th>Closed Trades</th>
+                            <th>Capital</th>
+                            <th style="text-align:right;">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-traders-tbody">
+                        <!-- Populated dynamically by app.js -->
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Mobile Traders Card View -->
+            <div class="admin-traders-cards-container" id="admin-traders-cards-container">
+                <!-- Populated dynamically by app.js -->
             </div>
         </div>
     </section>
@@ -2205,6 +2395,230 @@
     </div>
 </div>
 
+<!-- ═══════════════ MULTI-USER PROFILE & ACCOUNT SWITCHER MODAL ═══════════════ -->
+<div id="auth-modal" class="modal-overlay hidden">
+    <div class="modal modal-md">
+        <div class="modal-header">
+            <div style="display:flex; align-items:center; gap:10px;">
+                <span style="font-size:1.5rem;">👤</span>
+                <div>
+                    <h3 style="margin:0; font-size:1.2rem;">Trader Accounts &amp; Multi-User Switcher</h3>
+                    <p style="margin:0; font-size:0.78rem; color:var(--text-sub);">Switch accounts, create trader profiles, or sync multiple users securely</p>
+                </div>
+            </div>
+            <button class="modal-close-btn" id="btn-close-auth-modal">&times;</button>
+        </div>
+        <div class="modal-body">
+            <!-- Active Profile Card -->
+            <div class="active-trader-card" style="background:var(--bg-sub); padding:14px 18px; border-radius:var(--radius-lg); border:1px solid var(--border-card); margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <div class="user-avatar-lg" id="modal-active-avatar" style="width:44px; height:44px; border-radius:50%; background:#10b981; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:1.2rem; box-shadow:0 0 10px rgba(16,185,129,0.3);">G</div>
+                    <div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <span style="font-weight:800; font-size:1.05rem;" id="modal-active-name">Ganesh</span>
+                            <span class="badge" style="background:#10b981; font-size:0.7rem; padding:2px 7px;">ACTIVE</span>
+                        </div>
+                        <div style="font-size:0.78rem; color:var(--text-sub);" id="modal-active-desc">Swing Positional Trader • Isolated Cloud Workspace</div>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div style="text-align:right;">
+                        <div style="font-size:0.75rem; color:var(--text-sub);">Database Node</div>
+                        <div style="font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-primary); font-weight:700;" id="modal-active-path">/users/usr_ganesh</div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-logout-current-user" style="color:#ef4444; border-color:rgba(239,68,68,0.4); font-weight:750; font-size:0.8rem; padding:6px 12px; display:inline-flex; align-items:center; gap:5px;" title="Logout and Lock Account">
+                        🚪 Logout
+                    </button>
+                </div>
+            </div>
+
+            <!-- Existing Accounts List -->
+            <div style="margin-bottom:16px;">
+                <label class="form-label" style="font-weight:800; font-size:0.85rem; margin-bottom:8px; display:block;">
+                    ⚡ Switch Trader Account:
+                </label>
+                <div class="user-accounts-list" id="user-accounts-list" style="display:flex; flex-direction:column; gap:8px; max-height:180px; overflow-y:auto;">
+                    <!-- Rendered dynamically by app.js -->
+                </div>
+            </div>
+
+            <!-- Add / Register New Trader Account Form -->
+            <div style="background:var(--bg-elevated); padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--border-card); margin-bottom:12px;">
+                <h4 style="margin:0 0 10px 0; font-size:0.9rem; font-weight:800; display:flex; align-items:center; gap:6px;">
+                    <span>➕</span> Add New Trader / Strategy Account
+                </h4>
+                <div class="form-row" style="margin-bottom:8px;">
+                    <div class="form-group" style="flex:2;">
+                        <label class="form-label" for="new-user-name" style="font-size:0.78rem;">Trader Name / Account</label>
+                        <input type="text" id="new-user-name" class="form-input" placeholder="e.g. Ganesh Scalping, Rahul, Trader 2" style="font-size:0.88rem; padding:8px 10px;">
+                    </div>
+                    <div class="form-group" style="flex:1;">
+                        <label class="form-label" for="new-user-role" style="font-size:0.78rem;">Role / Strategy</label>
+                        <input type="text" id="new-user-role" class="form-input" placeholder="e.g. Swing, Scalp, F&amp;O" style="font-size:0.88rem; padding:8px 10px;">
+                    </div>
+                </div>
+                <div class="form-row" style="align-items:center;">
+                    <div class="form-group" style="flex:1;">
+                        <label class="form-label" for="new-user-pin" style="font-size:0.78rem;">Optional 4-digit PIN</label>
+                        <input type="password" id="new-user-pin" class="form-input" placeholder="Leave empty if none" maxlength="4" style="font-size:0.88rem; padding:8px 10px; font-family:var(--font-mono);">
+                    </div>
+                    <div class="form-group" style="flex:1;">
+                        <label class="form-label" for="new-user-color" style="font-size:0.78rem;">Profile Color</label>
+                        <input type="color" id="new-user-color" class="form-input" value="#3b82f6" style="padding:2px 4px; height:38px; cursor:pointer;">
+                    </div>
+                    <div class="form-group" style="flex:1; align-self:flex-end;">
+                        <button type="button" class="btn btn-primary" id="btn-create-user" style="width:100%; height:38px; font-weight:750; font-size:0.85rem;">
+                            ➕ Add Account
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div style="background:var(--bg-input); padding:10px 14px; border-radius:var(--radius-md); border:1px dashed var(--border-card); font-size:0.78rem; color:var(--text-sub); line-height:1.5;">
+                <strong style="color:var(--text-main);">🛡️ Multi-User Database Golden Rules:</strong>
+                All accounts have 100% data isolation. Trades, capital ledger, setups, and notes never cross or overwrite each other. Realtime Firebase sync automatically partitions each trader under <code>/users/{traderId}/</code>.
+            </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-ghost" id="btn-export-current-user-data" style="font-size:0.82rem;">💾 Export User JSON</button>
+                <button type="button" class="btn btn-ghost" id="btn-logout-footer" style="color:#ef4444; font-size:0.82rem; font-weight:750;">🚪 Logout / Lock</button>
+            </div>
+            <button type="button" class="btn btn-secondary" id="btn-close-auth-modal-footer">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════════ WEBSITE-GRADE AUTHENTICATION & TRADER PORTAL ═══════════════ -->
+<div id="auth-portal-overlay" class="modal-overlay hidden" style="z-index:9999; backdrop-filter:blur(10px); background:rgba(0,0,0,0.85);">
+    <div class="auth-portal-card">
+        <!-- Brand Header -->
+        <div class="auth-brand-header">
+            <div class="auth-brand-icon">
+                <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            </div>
+            <h2 class="auth-brand-title">Swing Trading Terminal</h2>
+            <p class="auth-brand-sub">Professional Multi-Trader Journal &amp; Risk Analytics Portal</p>
+        </div>
+
+        <!-- Auth Mode Switcher Tabs -->
+        <div class="auth-tab-nav">
+            <button type="button" class="auth-tab-btn active" id="auth-tab-btn-login">
+                🔑 Trader Login
+            </button>
+            <button type="button" class="auth-tab-btn" id="auth-tab-btn-register">
+                ✨ New Trader Registration
+            </button>
+        </div>
+
+        <!-- ── TAB 1: LOGIN FORM ── -->
+        <div id="auth-view-login" class="auth-tab-view active">
+            <form id="auth-login-form" autocomplete="off">
+                <div class="form-group" style="margin-bottom:14px;">
+                    <label class="form-label" for="auth-login-id">
+                        👤 Trader ID / Mobile Number
+                    </label>
+                    <input type="text" id="auth-login-id" class="form-input" placeholder="e.g. 9226979531 or usr_ganesh" required autocomplete="username">
+                </div>
+
+                <div class="form-group" style="margin-bottom:14px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <label class="form-label" for="auth-login-password" style="margin:0;">
+                            🔒 Password
+                        </label>
+                        <button type="button" class="btn-toggle-pwd" id="btn-toggle-login-pwd" title="Show/Hide Password">👁️ Show</button>
+                    </div>
+                    <div class="pwd-input-wrap">
+                        <input type="password" id="auth-login-password" class="form-input" placeholder="Enter password" required autocomplete="current-password">
+                    </div>
+                </div>
+
+                <div id="auth-login-error" class="auth-error-msg hidden"></div>
+
+                <button type="submit" class="btn btn-primary auth-submit-btn" id="btn-auth-login-submit">
+                    🚀 Log In to Journal Terminal
+                </button>
+
+                <!-- Quick Fast Access Shortcuts -->
+                <div class="auth-quick-logins">
+                    <div class="auth-quick-title">⚡ 1-Click Fast Login:</div>
+                    <div class="auth-quick-buttons">
+                        <button type="button" class="auth-quick-chip" id="btn-quick-admin-login" title="Login as Master Desk Admin">
+                            👑 <strong>Admin</strong> (9226979531)
+                        </button>
+                        <button type="button" class="auth-quick-chip" id="btn-quick-ganesh-login" title="Login as Pro Swing Trader Ganesh">
+                            👤 <strong>Ganesh</strong> (1234)
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+
+        <!-- ── TAB 2: REGISTRATION FORM ── -->
+        <div id="auth-view-register" class="auth-tab-view hidden">
+            <form id="auth-register-form" autocomplete="off">
+                <div class="form-group" style="margin-bottom:12px;">
+                    <label class="form-label" for="auth-reg-name">
+                        👤 Full Name / Trader Name <span style="color:#ef4444;">*</span>
+                    </label>
+                    <input type="text" id="auth-reg-name" class="form-input" placeholder="e.g. Rajesh Kumar" required>
+                </div>
+
+                <div class="form-row" style="margin-bottom:12px;">
+                    <div class="form-group flex-2">
+                        <label class="form-label" for="auth-reg-id">
+                            📱 Login ID / Mobile Number <span style="color:#ef4444;">*</span>
+                        </label>
+                        <input type="text" id="auth-reg-id" class="form-input" placeholder="e.g. 9876543210 or rkumar" required>
+                    </div>
+                    <div class="form-group flex-1">
+                        <label class="form-label" for="auth-reg-role">
+                            🎯 Strategy Role
+                        </label>
+                        <input type="text" id="auth-reg-role" class="form-input" placeholder="e.g. Swing Trader" value="Pro Swing Trader">
+                    </div>
+                </div>
+
+                <div class="form-row" style="margin-bottom:12px;">
+                    <div class="form-group">
+                        <label class="form-label" for="auth-reg-pwd">
+                            🔑 Create Password <span style="color:#ef4444;">*</span>
+                        </label>
+                        <input type="password" id="auth-reg-pwd" class="form-input" placeholder="Choose a password" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="auth-reg-pwd-confirm">
+                            🔁 Confirm Password <span style="color:#ef4444;">*</span>
+                        </label>
+                        <input type="password" id="auth-reg-pwd-confirm" class="form-input" placeholder="Re-enter password" required>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom:16px;">
+                    <label class="form-label" for="auth-reg-color">
+                        🎨 Profile Avatar Color
+                    </label>
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <input type="color" id="auth-reg-color" value="#3b82f6" style="width:48px; height:38px; border-radius:6px; cursor:pointer; background:none; border:1px solid var(--border-card);">
+                        <span style="font-size:0.8rem; color:var(--text-sub);">Personalized color badge in live sessions</span>
+                    </div>
+                </div>
+
+                <div id="auth-reg-error" class="auth-error-msg hidden"></div>
+
+                <button type="submit" class="btn btn-primary auth-submit-btn" id="btn-auth-register-submit">
+                    ✨ Create Account &amp; Open Workspace
+                </button>
+            </form>
+        </div>
+
+        <!-- Footer Notice -->
+        <div class="auth-card-footer">
+            <span>🛡️ Realtime Database Protected • 100% Data Isolation Golden Rules</span>
+        </div>
+    </div>
+</div>
+
 <!-- ═══════════════ 1-STEP REALTIME CLOUD DATABASE SYNC MODAL ═══════════════ -->
 <div id="modal-cloud-sync" class="modal-overlay hidden">
     <div class="modal modal-lg">
@@ -2243,7 +2657,7 @@
                         📋 Paste from Clipboard
                     </button>
                 </div>
-                <input type="text" id="cloud-firebase-url" class="form-input" style="font-size:0.95rem; padding:12px 14px; font-family:var(--font-mono);" placeholder="e.g. https://my-journal-sync.firebaseio.com">
+                <input type="text" id="cloud-firebase-url" class="form-input" style="font-size:0.95rem; padding:12px 14px; font-family:var(--font-mono);" placeholder="https://ganesh-journal-default-rtdb.firebaseio.com/" value="https://ganesh-journal-default-rtdb.firebaseio.com/">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; font-size:0.75rem; color:var(--text-sub);">
                     <span>Works with Firebase Realtime DB, npoint.io, jsonbin.io, or any cloud JSON link.</span>
                     <span style="color:#10b981; font-weight:700;">Zero API keys required!</span>
@@ -2329,6 +2743,10 @@
     <button class="mob-nav-btn" data-tab="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <span>More</span>
+    </button>
+    <button class="mob-nav-btn admin-only-tab hidden" data-tab="admin" id="mob-tab-btn-admin">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+        <span>Admin</span>
     </button>
 </nav>
 
