@@ -20,7 +20,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <link rel="stylesheet" href="index.css">
 </head>
-<body data-theme="slate-calm" data-font-size="comfortable">
+<body data-theme="light-white" data-font-size="comfortable">
 
 <!-- ═══════════════ MASTER ADMIN LIVE INSPECTION BANNER (STICKY) ═══════════════ -->
 <div id="admin-inspection-banner" class="admin-inspection-banner hidden">
@@ -39,162 +39,109 @@
     </div>
 </div>
 
-<div class="app">
-
-    <!-- ═══════════════ HERO HEADER & EXECUTIVE SUMMARY ═══════════════ -->
-    <header class="summary-bar">
-        <div class="summary-brand">
-            <div class="brand-icon-wrapper">
-                <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-            </div>
-            <div>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <h1 class="brand-title">Swing Terminal</h1>
-                    <span class="market-live-pill"><span class="market-live-dot"></span> LIVE JOURNAL</span>
-                </div>
-            </div>
+<!-- ═══════════════ CHAMPION-STYLE MINIMALIST TOP NAVIGATION BAR ═══════════════ -->
+<header class="cj-navbar">
+    <div class="cj-navbar-inner">
+        <div class="cj-nav-left">
+            <button type="button" class="cj-brand-btn" data-tab="journals" title="Switch Journal / Home">
+                <span class="cj-brand-name">Swing Journal</span>
+            </button>
+            <span class="cj-nav-divider">|</span>
+            <nav class="tab-nav cj-tab-links">
+                <button type="button" class="tab-btn" data-tab="journals"><span>Journals</span></button>
+                <button type="button" class="tab-btn active" data-tab="charts"><span>Dashboard</span></button>
+                <button type="button" class="tab-btn" data-tab="closed"><span>Trades</span></button>
+                <button type="button" class="tab-btn" data-tab="open">
+                    <span>Positions</span>
+                    <span class="badge" id="open-count">0</span>
+                </button>
+                <button type="button" class="tab-btn" data-tab="summary"><span>Summary</span></button>
+                <button type="button" class="tab-btn" data-tab="feed"><span>Feed</span></button>
+                <button type="button" class="tab-btn" data-tab="diary"><span>Diary</span></button>
+            </nav>
         </div>
 
-        <!-- Quick Controls Toolbar: Multi-User Profile + Google Docs Presence + Cloud Sync + Light/Dark Toggle + Themes + Font Zoom -->
-        <div class="header-controls-toolbar">
-            <!-- Active Trader Profile & Account Switcher Chip -->
-            <button id="btn-user-profile" class="btn-user-profile" title="Trader Account & Multi-User Switcher">
+        <div class="cj-nav-right header-controls-toolbar">
+            <!-- Primary New Trade Action -->
+            <button type="button" class="cj-btn-new-trade tab-btn" data-tab="entry" title="Log New Trade">
+                <span>+ New Trade</span>
+            </button>
+
+            <!-- Tools Dropdown (Market Shwas, Position Sizer, Settings, Admin) -->
+            <div class="cj-dropdown-wrap" id="cj-tools-dropdown-wrap">
+                <button type="button" class="cj-pill-btn" id="btn-tools-menu" title="Shwas, Sizer, Settings &amp; Admin">
+                    <span>Tools</span>
+                    <span class="cj-caret">▾</span>
+                </button>
+                <div class="cj-dropdown-menu hidden" id="cj-tools-menu">
+                    <button type="button" class="cj-menu-item tab-btn" data-tab="shwas">
+                        <span>🫁 Market Shwas</span>
+                        <span class="badge" id="shwas-tab-badge" style="background:#16a34a; color:#fff; font-size:0.68rem;">76%</span>
+                    </button>
+                    <button type="button" class="cj-menu-item tab-btn" data-tab="calculator">
+                        <span>🧮 Position Sizer</span>
+                    </button>
+                    <button type="button" class="cj-menu-item tab-btn" data-tab="settings">
+                        <span>⚙️ Ledger &amp; Settings</span>
+                    </button>
+                    <button type="button" class="cj-menu-item tab-btn admin-only-tab hidden" data-tab="admin" id="tab-btn-admin">
+                        <span>👑 Admin Portal</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Live Presence + Cloud Sync Compact Pill -->
+            <div id="live-presence-stack" class="live-presence-stack hidden" title="Realtime Devices Connected">
+                <span class="presence-device-chip" id="presence-device-chip">⚡ 1 Live</span>
+            </div>
+            <button id="btn-open-cloud-sync" class="cj-pill-btn btn-cloud-status" title="Cloud Sync Settings">
+                <span class="cloud-status-dot offline" id="cloud-status-dot"></span>
+                <span class="cloud-status-text hidden sm:inline" id="cloud-status-text">Sync</span>
+            </button>
+
+            <!-- Active Journal / Trader Dropdown -->
+            <button id="btn-user-profile" class="cj-pill-btn btn-user-profile" title="Switch Trader / Account">
                 <span class="user-avatar" id="user-avatar-badge">G</span>
                 <span class="user-name" id="header-user-name">Ganesh</span>
                 <span class="presence-pulse-dot online" id="presence-dot" title="Active"></span>
+                <span class="cj-caret">▾</span>
             </button>
 
-            <!-- Quick Logout / Lock Profile Button -->
-            <button id="btn-quick-logout" class="btn-quick-logout" title="Logout / Lock Trader Session">
+            <!-- Sun / Moon Theme Toggle -->
+            <button id="btn-mode-toggle" class="cj-icon-btn mode-toggle-btn" title="Toggle Light / Dark Mode">
+                <span id="mode-icon">🌙</span>
+                <span id="mode-text" class="sr-only">Dark</span>
+            </button>
+
+            <!-- Logout -->
+            <button id="btn-quick-logout" class="cj-icon-btn btn-quick-logout" title="Logout / Lock Session">
                 <span>🚪</span>
-                <span class="logout-label-text">Logout</span>
+                <span class="logout-label-text sr-only">Logout</span>
             </button>
+        </div>
+    </div>
+</header>
 
-            <!-- Google Docs-Style Realtime Active Collaborators / Devices Stack -->
-            <div id="live-presence-stack" class="live-presence-stack" title="Google Docs Live Presence: Realtime Devices Connected">
-                <span class="presence-device-chip" id="presence-device-chip">⚡ 1 Device Live</span>
+<div class="app">
+
+    <!-- ═══════════════ TAB: JOURNALS WORKSPACE HUB ═══════════════ -->
+    <section id="content-journals" class="tab-content">
+        <div class="cj-page-header">
+            <div>
+                <h2 class="cj-page-title">Journals</h2>
+                <p class="cj-page-sub">Select a trading journal workspace or create a new trader account • Realtime Isolated Cloud Sync</p>
             </div>
-
-            <!-- Realtime Cloud Sync Button & Status -->
-            <button id="btn-open-cloud-sync" class="btn-cloud-status" title="Configure Realtime Database & Multi-Device Live Sync">
-                <span class="cloud-status-dot offline" id="cloud-status-dot"></span>
-                <span class="cloud-status-text" id="cloud-status-text">Cloud Sync</span>
-            </button>
-
-            <!-- Instant 1-Click Dark/Light Mode Switcher -->
-            <button id="btn-mode-toggle" class="mode-toggle-btn" title="Toggle Light / Dark Mode">
-                <span id="mode-icon">☀️</span>
-                <span id="mode-text">Light Mode</span>
-            </button>
-
-            <!-- Theme Picker -->
-            <div class="theme-picker-container" title="Select Eye-Friendly Dark &amp; Light Themes">
-                <span class="theme-picker-label">THEME</span>
-                <!-- Light / White Themes -->
-                <button class="theme-pill-btn theme-pill-light-white" data-theme="light-white" title="Pure White / Clean Light Mode"></button>
-                <button class="theme-pill-btn theme-pill-warm-paper" data-theme="warm-paper" title="Warm Paper / Ivory Eye-Care Mode"></button>
-                <!-- Dark Themes -->
-                <button class="theme-pill-btn theme-pill-slate-calm active" data-theme="slate-calm" title="Slate Calm (Default Soft Dark)"></button>
-                <button class="theme-pill-btn theme-pill-warm-amber" data-theme="warm-amber" title="Warm Amber (Zero Blue-Light Night Shift)"></button>
-                <button class="theme-pill-btn theme-pill-forest-pine" data-theme="forest-pine" title="Forest Pine (Natural Green Eye-Rest)"></button>
-                <button class="theme-pill-btn theme-pill-midnight-navy" data-theme="midnight-navy" title="Midnight Navy (Deep Calm Indigo)"></button>
-                <button class="theme-pill-btn theme-pill-charcoal-matte" data-theme="charcoal-matte" title="Charcoal Matte (Anti-Glare Dark)"></button>
-            </div>
-
-            <!-- Font Size Scaler -->
-            <div class="font-scale-container" title="Adjust Text Size for Eye Comfort">
-                <button class="font-scale-btn" data-size="standard" title="Standard Size (15px)">A-</button>
-                <button class="font-scale-btn active" data-size="comfortable" title="Comfortable Size (16.5px)">A</button>
-                <button class="font-scale-btn" data-size="large" title="Large / Relaxed (18px)">A+</button>
+            <div class="cj-header-actions">
+                <span class="cj-count-badge" id="journals-count-pill">2 Journals</span>
             </div>
         </div>
-
-        <div class="summary-metrics">
-            <div class="summary-card">
-                <span class="summary-label">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><path d="M16 12h.01"/></svg>
-                    Starting Capital
-                </span>
-                <span class="summary-value" id="sv-portfolio">—</span>
-            </div>
-            <div class="summary-divider"></div>
-            <div class="summary-card">
-                <span class="summary-label">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/></svg>
-                    Available Cash
-                </span>
-                <span class="summary-value" id="sv-cash">—</span>
-            </div>
-            <div class="summary-divider"></div>
-            <div class="summary-card">
-                <span class="summary-label">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20"/><path d="m17 5-5-3-5 3"/><path d="m17 19-5 3-5-3"/></svg>
-                    Realised P&amp;L
-                </span>
-                <span class="summary-value" id="sv-realised">—</span>
-                <span class="summary-sub" id="sv-realised-pct"></span>
-            </div>
-            <div class="summary-divider"></div>
-            <div class="summary-card">
-                <span class="summary-label">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m16 10-4 4-2-2"/></svg>
-                    Unrealised P&amp;L
-                </span>
-                <span class="summary-value" id="sv-unrealised">—</span>
-                <span class="summary-sub" id="sv-unrealised-pct"></span>
-            </div>
-            <div class="summary-divider"></div>
-            <div class="summary-card">
-                <span class="summary-label">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                    Total Equity
-                </span>
-                <span class="summary-value" id="sv-total">—</span>
-                <span class="summary-sub" id="sv-return"></span>
-            </div>
+        <div id="journals-cards-grid" class="cj-journals-grid">
+            <!-- Populated dynamically by renderJournalsView() -->
         </div>
-    </header>
+    </section>
 
-    <!-- ═══════════════ TAB NAVIGATION ═══════════════ -->
-    <nav class="tab-nav">
-        <button class="tab-btn active" data-tab="entry">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
-            <span>New Trade</span>
-        </button>
-        <button class="tab-btn" data-tab="open">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            <span>Open Positions</span>
-            <span class="badge" id="open-count">0</span>
-        </button>
-        <button class="tab-btn" data-tab="closed">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            <span>Closed Journal</span>
-        </button>
-        <button class="tab-btn" data-tab="shwas">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/><circle cx="12" cy="12" r="2"/></svg>
-            <span>Market Shwas</span>
-            <span class="badge" id="shwas-tab-badge" style="background:#10b981; font-size:0.68rem; padding:2px 6px;">76%</span>
-        </button>
-        <button class="tab-btn" data-tab="charts">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-            <span>Performance Analytics</span>
-        </button>
-        <button class="tab-btn" data-tab="calculator">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg>
-            <span>Position Sizer</span>
-        </button>
-        <button class="tab-btn" data-tab="settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-            <span>Ledger &amp; Settings</span>
-        </button>
-        <button class="tab-btn admin-only-tab hidden" data-tab="admin" id="tab-btn-admin">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-            <span>👑 Admin Portal</span>
-        </button>
-    </nav>
-
-    <!-- ═══════════════ TAB 1: NEW TRADE ENTRY ═══════════════ -->
-    <section id="content-entry" class="tab-content active">
+    <!-- ═══════════════ TAB: NEW TRADE ENTRY ═══════════════ -->
+    <section id="content-entry" class="tab-content">
         <!-- Admin Trade Entry Access Disabled Alert Banner -->
         <div id="entry-access-disabled-banner" class="entry-disabled-alert hidden">
             <div class="entry-disabled-alert-icon">⛔</div>
@@ -233,6 +180,10 @@
                                 <option value="ZOMATO">
                                 <option value="BAJFINANCE">
                             </datalist>
+                            <div id="entry-existing-open-banner" class="hidden" style="margin-top:8px; padding:10px 12px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.35); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                                <span id="entry-existing-open-text" style="font-size:0.82rem; font-weight:600; color:var(--text-main);">Already holding OPEN shares in this stock.</span>
+                                <button type="button" id="btn-entry-switch-to-scalein" class="btn btn-primary btn-sm" style="padding:4px 10px; font-size:0.78rem; white-space:nowrap;">➕ Add to Existing Position (Scale-In)</button>
+                            </div>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="entry-direction">Direction</label>
@@ -260,8 +211,16 @@
                             <input type="number" id="entry-qty" class="form-input" step="1" min="1" required placeholder="0">
                         </div>
                         <div class="form-group">
-                            <label class="form-label" for="entry-stoploss">Initial Stoploss (₹)</label>
-                            <input type="number" id="entry-stoploss" class="form-input" step="0.01" min="0" required placeholder="0.00">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <label class="form-label" for="entry-stoploss" style="margin-bottom:0;">Initial Stoploss (₹)</label>
+                                <div class="sl-quick-chips" style="display:flex; gap:4px;">
+                                    <button type="button" class="btn-sl-pct-chip" data-pct="3">3%</button>
+                                    <button type="button" class="btn-sl-pct-chip active" data-pct="5" title="Default 5% SL">5%</button>
+                                    <button type="button" class="btn-sl-pct-chip" data-pct="7">7%</button>
+                                    <button type="button" class="btn-sl-pct-chip" data-pct="10">10%</button>
+                                </div>
+                            </div>
+                            <input type="number" id="entry-stoploss" class="form-input" step="0.01" min="0" required placeholder="Auto 5% SL or custom">
                         </div>
                     </div>
 
@@ -432,40 +391,73 @@
         </div>
     </section>
 
-    <!-- ═══════════════ TAB 2: OPEN TRADES TERMINAL ═══════════════ -->
+    <!-- ═══════════════ TAB: POSITIONS (OPEN TRADES TERMINAL) ═══════════════ -->
     <section id="content-open" class="tab-content">
+        <!-- 6-Card Positions Risk & Realised Header (Screenshot 6) -->
+        <div class="cj-positions-kpi-row">
+            <div class="cj-kpi-group">
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Exposure</span>
+                    <span class="cj-kpi-val mono" id="pos-exposure">₹0</span>
+                </div>
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Open Risk</span>
+                    <span class="cj-kpi-val mono" id="pos-open-risk">₹0 (0R)</span>
+                </div>
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Unrealised Gains</span>
+                    <span class="cj-kpi-val mono" id="pos-unrealised">₹0 (0R)</span>
+                </div>
+            </div>
+            <div class="cj-kpi-group">
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Realised Profit (Last 10 Trades)</span>
+                    <span class="cj-kpi-val mono" id="pos-realised-10">₹0 (0R)</span>
+                </div>
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Realised Profit (This Year)</span>
+                    <span class="cj-kpi-val mono" id="pos-realised-year">₹0 (0R)</span>
+                </div>
+                <div class="cj-kpi-box">
+                    <span class="cj-kpi-label">Realised Profit (All-Time)</span>
+                    <span class="cj-kpi-val mono" id="pos-realised-all">₹0 (0R)</span>
+                </div>
+            </div>
+        </div>
+
         <div id="risk-alert-banner" class="alert-banner hidden">
             <span class="alert-icon">⚠️</span>
             <span id="risk-alert-text"></span>
         </div>
 
-        <!-- Live CMP NSE Toolbar -->
+        <!-- Clean Positions Toolbar -->
         <div class="open-trades-toolbar">
             <div class="open-toolbar-left">
-                <button id="btn-fetch-live-cmps" class="btn btn-primary btn-sm" title="Fetch latest live market price of all open stocks from NSE">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="15" height="15" style="vertical-align:middle;"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-                    <span id="btn-live-text">Fetch Live NSE CMPs</span>
+                <button id="btn-fetch-live-cmps" class="btn btn-secondary btn-sm" title="Fetch latest live market price of all open stocks from NSE">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="14" height="14" style="vertical-align:middle;"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                    <span id="btn-live-text">⚡ Live CMP</span>
                 </button>
                 <label class="auto-refresh-toggle" title="Automatically sync CMP every 60 seconds">
                     <input type="checkbox" id="chk-auto-refresh-cmp">
-                    <span>⚡ Auto-Sync (60s)</span>
+                    <span>Auto (60s)</span>
                 </label>
                 <button id="btn-toggle-open-view" class="btn btn-secondary btn-sm btn-view-mode-toggle" title="Switch between Mobile Cards and Table view">
                     <span class="view-mode-icon">📱</span> <span class="view-mode-text">Cards View</span>
                 </button>
             </div>
             <div class="open-toolbar-right">
-                <span id="live-status-indicator" class="market-live-pill" style="font-size:0.75rem;">
-                    <span class="market-live-dot"></span> <span id="live-status-text">NSE Market Live</span>
+                <span id="live-status-indicator" class="market-live-pill" style="font-size:0.72rem;">
+                    <span class="market-live-dot"></span> <span id="live-status-text">NSE Live</span>
                 </span>
-                <span id="live-last-updated" class="text-muted">Last synced: —</span>
+                <span id="live-last-updated" class="text-muted" style="font-size:0.76rem;">Synced: —</span>
+                <button type="button" class="btn btn-primary btn-sm" onclick="document.querySelector('[data-tab=entry]')?.click()">+ New Position</button>
             </div>
         </div>
 
         <div id="open-empty" class="empty-state hidden">
             <div class="empty-icon">📊</div>
             <p>No active open swing trades.</p>
-            <p class="empty-hint">Log a new trade in the "New Trade" tab to track it here.</p>
+            <p class="empty-hint">Click "+ New Position" to log a trade.</p>
         </div>
 
         <!-- Desktop Table View -->
@@ -473,20 +465,20 @@
             <table class="data-table" id="open-trades-table">
                 <thead>
                     <tr>
-                        <th class="sticky-col">Stock / Symbol</th>
+                        <th class="sticky-col">Symbol</th>
                         <th>Entry Date</th>
-                        <th class="num">Entry / Avg Price</th>
-                        <th class="num">Shares</th>
-                        <th class="num">Amount</th>
+                        <th class="num">Entry Price</th>
+                        <th class="num">Open Qty</th>
+                        <th class="num">Exposure</th>
                         <th class="num">Size %</th>
-                        <th class="num cmp-col">Stoploss (₹)</th>
+                        <th class="num cmp-col">SL (₹)</th>
                         <th class="num">SL %</th>
                         <th class="num">Risk %</th>
-                        <th>Setup Strategy</th>
+                        <th>Setup</th>
                         <th class="num cmp-col">CMP (₹)</th>
                         <th class="num">Running P&amp;L</th>
-                        <th class="num">Running %</th>
-                        <th class="num">Current R</th>
+                        <th class="num">Run %</th>
+                        <th class="num">Curr R</th>
                         <th class="num">Days</th>
                         <th class="action-col" style="text-align:right;">Actions</th>
                     </tr>
@@ -513,22 +505,42 @@
         <div class="mobile-trade-cards-container" id="open-trades-cards"></div>
     </section>
 
-    <!-- ═══════════════ TAB 3: CLOSED TRADES & POST-MORTEM ═══════════════ -->
+    <!-- ═══════════════ TAB: TRADES (ALL / CLOSED JOURNAL) ═══════════════ -->
     <section id="content-closed" class="tab-content">
-        <!-- Stats Summary Bar -->
-        <div class="stats-panel">
-            <div class="stat-card"><span class="stat-value" id="stat-total">0</span><span class="stat-label">Total Closed</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-win-rate">—</span><span class="stat-label">Win Rate</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-avg-win">—</span><span class="stat-label">Avg Win</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-avg-loss">—</span><span class="stat-label">Avg Loss</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-expectancy">—</span><span class="stat-label">Expectancy / Trade</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-profit-factor">—</span><span class="stat-label">Profit Factor</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-avg-holding">—</span><span class="stat-label">Avg Holding</span></div>
-            <div class="stat-card"><span class="stat-value" id="stat-avg-r">—</span><span class="stat-label">Avg R-Multiple</span></div>
+        <!-- Champion Trades Minimal Toolbar (Screenshot 4) -->
+        <div class="cj-trades-toolbar">
+            <div class="cj-toolbar-left">
+                <div class="cj-seg-group" id="trades-submode-toggle">
+                    <button type="button" class="cj-seg-btn active" data-submode="metrics">Metrics</button>
+                    <button type="button" class="cj-seg-btn" data-submode="charts" onclick="document.querySelector('[data-tab=charts]')?.click()">Charts</button>
+                </div>
+                <input type="text" id="filter-stock" class="form-input cj-search-input" placeholder="Search symbol, setup...">
+                <select id="trades-status-filter" class="form-input cj-filter-select">
+                    <option value="all">All Trades (Open &amp; Closed)</option>
+                    <option value="closed">Closed Only</option>
+                    <option value="open">Open Only</option>
+                </select>
+                <select id="filter-outcome" class="form-input cj-filter-select">
+                    <option value="all">All Outcomes</option>
+                    <option value="win">Winners Only</option>
+                    <option value="loss">Losers Only</option>
+                </select>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-sort-trades" title="Toggle Newest / Oldest Sort">⇅ Sort</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-more-filters">Filters ▾</button>
+            </div>
+            <div class="cj-toolbar-right">
+                <button id="btn-toggle-closed-view" class="btn btn-secondary btn-sm btn-view-mode-toggle" title="Switch between Mobile Cards and Table view">
+                    <span class="view-mode-icon">📱</span> <span class="view-mode-text">Cards View</span>
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-trades-import" title="Import Angel One / Broker TradeBook (.xlsx or .csv)">📥 Import Broker</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-trades-export">Export</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelector('[data-tab=settings]')?.click()">Settings</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="document.querySelector('[data-tab=entry]')?.click()">+ New Trade</button>
+            </div>
         </div>
 
-        <!-- Filter Bar -->
-        <div class="filter-bar">
+        <!-- Expandable Extra Filters (From/To Date, Setup, Mistake) -->
+        <div class="filter-bar hidden" id="extra-trades-filters">
             <div class="filter-group">
                 <label class="filter-label">From</label>
                 <input type="date" id="filter-date-from" class="form-input filter-input">
@@ -538,21 +550,9 @@
                 <input type="date" id="filter-date-to" class="form-input filter-input">
             </div>
             <div class="filter-group">
-                <label class="filter-label">Stock</label>
-                <input type="text" id="filter-stock" class="form-input filter-input" placeholder="Search ticker...">
-            </div>
-            <div class="filter-group">
                 <label class="filter-label">Setup</label>
                 <select id="filter-setup" class="form-input filter-input">
                     <option value="all">All Setups</option>
-                </select>
-            </div>
-            <div class="filter-group">
-                <label class="filter-label">Outcome</label>
-                <select id="filter-outcome" class="form-input filter-input">
-                    <option value="all">All</option>
-                    <option value="win">Winners Only</option>
-                    <option value="loss">Losers Only</option>
                 </select>
             </div>
             <div class="filter-group">
@@ -562,44 +562,48 @@
                 </select>
             </div>
             <button class="btn btn-ghost btn-sm" id="btn-clear-filters">Reset Filters</button>
-            <button id="btn-toggle-closed-view" class="btn btn-secondary btn-sm btn-view-mode-toggle" title="Switch between Mobile Cards and Table view" style="margin-left:auto;">
-                <span class="view-mode-icon">📱</span> <span class="view-mode-text">Cards View</span>
-            </button>
         </div>
 
-        <!-- Desktop Table View -->
+        <!-- Compact Closed Stats Summary Strip -->
+        <div class="stats-panel cj-stats-mini" style="margin-bottom:14px;">
+            <div class="stat-card"><span class="stat-label">Trades Shown</span><span class="stat-value" id="stat-total">0</span></div>
+            <div class="stat-card"><span class="stat-label">Win Rate</span><span class="stat-value" id="stat-win-rate">—</span></div>
+            <div class="stat-card"><span class="stat-label">Avg Win</span><span class="stat-value" id="stat-avg-win">—</span></div>
+            <div class="stat-card"><span class="stat-label">Avg Loss</span><span class="stat-value" id="stat-avg-loss">—</span></div>
+            <div class="stat-card"><span class="stat-label">Expectancy</span><span class="stat-value" id="stat-expectancy">—</span></div>
+            <div class="stat-card"><span class="stat-label">Profit Factor</span><span class="stat-value" id="stat-profit-factor">—</span></div>
+            <div class="stat-card"><span class="stat-label">Avg Holding</span><span class="stat-value" id="stat-avg-holding">—</span></div>
+            <div class="stat-card"><span class="stat-label">Avg R</span><span class="stat-value" id="stat-avg-r">—</span></div>
+        </div>
+
+        <!-- Desktop Table View (Clean Champion Columns) -->
         <div class="table-wrapper" id="closed-table-wrapper">
-            <table class="data-table" id="closed-trades-table">
+            <table class="data-table cj-trades-table" id="closed-trades-table">
                 <thead>
                     <tr>
-                        <th class="sticky-col">Stock</th>
-                        <th>Entry Date</th>
-                        <th class="num">Entry Price</th>
-                        <th class="num">Shares</th>
-                        <th class="num">Cost Basis</th>
-                        <th class="num">SL %</th>
-                        <th>Exit Date</th>
-                        <th class="num">Exit Price</th>
-                        <th class="num">Proceeds</th>
-                        <th class="num">Days</th>
-                        <th class="num">Realised P&amp;L</th>
-                        <th class="num">Return %</th>
-                        <th class="num">R-Multiple</th>
-                        <th>Setup Strategy</th>
-                        <th>Exit Reason</th>
+                        <th class="num">#</th>
+                        <th class="sticky-col">Symbol</th>
+                        <th>Exchange</th>
+                        <th>Type</th>
+                        <th>Timeframe</th>
+                        <th>Date</th>
+                        <th class="num">Quantity</th>
+                        <th class="num">Entry</th>
+                        <th class="num">SL</th>
+                        <th class="num">Net Profit</th>
+                        <th>Status / Setup</th>
                         <th class="action-col" style="text-align:right;">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="closed-trades-tbody"></tbody>
                 <tfoot>
                     <tr class="totals-row">
-                        <td class="sticky-col" colspan="4"><strong>Total Closed Trades</strong></td>
+                        <td class="sticky-col" colspan="6"><strong>Total Trades</strong></td>
                         <td class="num"><strong id="ct-amount">—</strong></td>
-                        <td colspan="3"></td>
                         <td class="num"><strong id="ct-sell">—</strong></td>
                         <td></td>
                         <td class="num"><strong id="ct-gl">—</strong></td>
-                        <td colspan="6"></td>
+                        <td colspan="2"></td>
                     </tr>
                 </tfoot>
             </table>
@@ -609,7 +613,7 @@
         <div class="mobile-trade-cards-container" id="closed-trades-cards"></div>
 
         <div id="closed-empty" class="empty-state hidden">
-            <p>No closed trades found matching your filters.</p>
+            <p>No trades found matching your filters.</p>
         </div>
     </section>
 
@@ -1057,140 +1061,345 @@
         </div>
     </section>
 
-    <!-- ═══════════════ TAB 4: PERFORMANCE ANALYTICS & CHARTS ═══════════════ -->
-    <section id="content-charts" class="tab-content">
-        <!-- Performance Analytics Win Rate & Core KPIs Hero Panel -->
-        <div class="stats-panel analytics-stats-hero" style="margin-bottom: 24px;">
-            <div class="stat-card" style="border-top: 3px solid #10b981;">
-                <span class="stat-label" style="display:flex; justify-content:space-between; align-items:center;">
-                    <span>🏆 Win Rate</span>
-                    <span class="badge" id="analytics-win-badge" style="background:#10b981; font-size:0.7rem;">—</span>
-                </span>
-                <span class="stat-value text-win mono" id="analytics-win-rate">—</span>
-                <span class="stat-sub" id="analytics-win-count">0 Wins / 0 Losses</span>
-            </div>
-
-            <div class="stat-card" style="border-top: 3px solid #38bdf8;">
-                <span class="stat-label">⚡ Profit Factor</span>
-                <span class="stat-value mono text-win" id="analytics-profit-factor">—</span>
-                <span class="stat-sub" id="analytics-pf-sub">₹0 Gain / ₹0 Loss</span>
-            </div>
-
-            <div class="stat-card" style="border-top: 3px solid #818cf8;">
-                <span class="stat-label">⚖️ Avg Win / Avg Loss</span>
-                <span class="stat-value mono" id="analytics-payoff-ratio">—</span>
-                <span class="stat-sub" id="analytics-payoff-sub">—</span>
-            </div>
-
-            <div class="stat-card" style="border-top: 3px solid #f59e0b;">
-                <span class="stat-label">🎯 Expectancy / Trade</span>
-                <span class="stat-value mono text-win" id="analytics-expectancy">—</span>
-                <span class="stat-sub" id="analytics-expectancy-r">—</span>
-            </div>
-
-            <div class="stat-card" style="border-top: 3px solid #10b981;">
-                <span class="stat-label">🔥 Best / Worst Streak</span>
-                <span class="stat-value mono" id="analytics-streaks">—</span>
-                <span class="stat-sub" id="analytics-curr-streak">—</span>
-            </div>
-
-            <div class="stat-card" style="border-top: 3px solid #ec4899;">
-                <span class="stat-label">⏱️ Avg Holding Days</span>
-                <span class="stat-value mono" id="analytics-avg-days">—</span>
-                <span class="stat-sub" id="analytics-days-sub">—</span>
+    <!-- ═══════════════ TAB: DASHBOARD (CHAMPION-STYLE ANALYTICS) ═══════════════ -->
+    <section id="content-charts" class="tab-content active">
+        <!-- Dashboard Header + Date Range Switcher (Screenshot 3) -->
+        <div class="cj-page-header">
+            <h2 class="cj-page-title">Dashboard</h2>
+            <div class="cj-dash-controls">
+                <div class="cj-seg-group" id="dash-range-pills">
+                    <button type="button" class="cj-seg-btn active" data-range="all">All</button>
+                    <button type="button" class="cj-seg-btn" data-range="30d">30 Days</button>
+                    <button type="button" class="cj-seg-btn" data-range="90d">90 Days</button>
+                    <button type="button" class="cj-seg-btn" data-range="custom">Custom</button>
+                </div>
+                <div class="cj-date-range-pill hidden" id="dash-custom-dates">
+                    <input type="date" id="dash-date-from" class="form-input form-input-xs">
+                    <span>–</span>
+                    <input type="date" id="dash-date-to" class="form-input form-input-xs">
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-dash-manage-fund" title="Add or Withdraw Capital / Fund">💰 +/- Fund</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="document.querySelector('[data-tab=entry]')?.click()">+ New Trade</button>
             </div>
         </div>
 
-        <div class="charts-grid">
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-                        Portfolio Equity Curve
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Cumulative Account Equity</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="equity-curve-canvas"></canvas>
+        <!-- My Fund & P&L Wallet (Added Fund, Profit, Loss, Total Current Fund) -->
+        <div class="cj-fund-wallet" id="cj-fund-wallet">
+            <div class="cj-fw-card">
+                <span class="cj-fw-label">Added Fund (टाकलेला फंड)</span>
+                <strong class="cj-fw-val mono" id="fw-added">₹0</strong>
+                <span class="cj-fw-sub mono" id="fw-withdrawn">Withdrawn: ₹0</span>
+            </div>
+            <div class="cj-fw-card">
+                <span class="cj-fw-label">Total Profit (नफा)</span>
+                <strong class="cj-fw-val mono text-win" id="fw-profit">₹0</strong>
+                <span class="cj-fw-sub" id="fw-win-count">Winning trades</span>
+            </div>
+            <div class="cj-fw-card">
+                <span class="cj-fw-label">Total Loss (तोटा)</span>
+                <strong class="cj-fw-val mono text-loss" id="fw-loss">₹0</strong>
+                <span class="cj-fw-sub" id="fw-loss-count">Losing trades</span>
+            </div>
+            <div class="cj-fw-card">
+                <span class="cj-fw-label">Net P&amp;L (निव्वळ नफा/तोटा)</span>
+                <strong class="cj-fw-val mono" id="fw-net-pnl">₹0</strong>
+                <span class="cj-fw-sub mono" id="fw-unrealized-sub">Open Running: ₹0</span>
+            </div>
+            <div class="cj-fw-card cj-fw-highlight">
+                <span class="cj-fw-label">Total Current Fund (एकूण फंड)</span>
+                <strong class="cj-fw-val mono" id="fw-total-fund">₹0</strong>
+                <span class="cj-fw-sub mono" id="fw-return-pct">0.00%</span>
+            </div>
+            <div class="cj-fw-card">
+                <span class="cj-fw-label">Available Cash (शिल्लक कॅश)</span>
+                <strong class="cj-fw-val mono" id="fw-cash">₹0</strong>
+                <span class="cj-fw-sub mono" id="fw-invested">Invested: ₹0</span>
+            </div>
+        </div>
+
+        <!-- 6-Card Minimal Champion KPI Row (Screenshot 3) -->
+        <div class="cj-dash-kpis">
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">P&amp;L</span>
+                <div class="cj-kpi-val-line">
+                    <span class="cj-kpi-big mono" id="dash-pnl">₹0</span>
+                    <span class="cj-kpi-r mono" id="dash-pnl-r">(0R)</span>
                 </div>
             </div>
 
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20"/><path d="m17 5-5-3-5 3"/><path d="m17 19-5 3-5-3"/></svg>
-                        Win Rate % by Setup Strategy
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Winning Accuracy by Strategy</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="winrate-setup-canvas"></canvas>
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">Trade Win %</span>
+                <div class="cj-kpi-split-row">
+                    <span class="cj-kpi-big mono" id="dash-win-rate">0%</span>
+                    <div class="cj-split-bar-wrap">
+                        <div class="cj-split-bar"><span class="cj-bar-win" id="dash-win-bar" style="width:50%;"></span><span class="cj-bar-loss" id="dash-loss-bar" style="width:50%;"></span></div>
+                        <div class="cj-split-nums mono"><span class="text-win" id="dash-win-cnt">0</span><span class="text-loss" id="dash-loss-cnt">0</span></div>
+                    </div>
                 </div>
             </div>
 
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
-                        R-Multiple Distribution
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Frequency of Outcomes in R</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="r-distribution-canvas"></canvas>
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">Avg. Win/Loss</span>
+                <div class="cj-kpi-split-row">
+                    <span class="cj-kpi-big mono" id="dash-arr">0R</span>
+                    <div class="cj-split-bar-wrap">
+                        <div class="cj-split-bar"><span class="cj-bar-win" id="dash-arr-win-bar" style="width:50%;"></span><span class="cj-bar-loss" id="dash-arr-loss-bar" style="width:50%;"></span></div>
+                        <div class="cj-split-nums mono"><span class="text-win" id="dash-avg-win">0</span><span class="text-loss" id="dash-avg-loss">0</span></div>
+                    </div>
                 </div>
             </div>
 
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 10 10h-10z"/></svg>
-                        Win / Loss Outcome Distribution
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Proportion of Big Wins, Scratches &amp; Losses</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="win-loss-donut-canvas"></canvas>
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">Avg. Holding Days</span>
+                <div class="cj-kpi-split-row">
+                    <span class="cj-kpi-big mono" id="dash-holding">0</span>
+                    <div class="cj-split-bar-wrap">
+                        <div class="cj-split-bar"><span class="cj-bar-win" id="dash-hold-win-bar" style="width:50%;"></span><span class="cj-bar-loss" id="dash-hold-loss-bar" style="width:50%;"></span></div>
+                        <div class="cj-split-nums mono"><span class="text-win" id="dash-hold-win">0</span><span class="text-loss" id="dash-hold-loss">0</span></div>
+                    </div>
                 </div>
             </div>
 
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H7.5"/><path d="M14 14.66V17c0 .55.45 1 1 1h1.5"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
-                        Performance by Setup Strategy
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Total Realized ₹ by Setup</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="setup-performance-canvas"></canvas>
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">Drawdown</span>
+                <div class="cj-kpi-val-line">
+                    <span class="cj-kpi-big mono" id="dash-dd">0R</span>
                 </div>
             </div>
 
-            <div class="chart-container">
-                <div class="chart-header">
-                    <h3 class="card-title">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>
-                        Cost of Mistakes Breakdown
-                    </h3>
-                    <span class="text-muted" style="font-size:0.8rem;">Capital Lost to Execution Errors</span>
-                </div>
-                <div class="chart-wrapper">
-                    <canvas id="mistake-chart-canvas"></canvas>
+            <div class="cj-kpi-box">
+                <span class="cj-kpi-label">Max Drawdown</span>
+                <div class="cj-kpi-val-line">
+                    <span class="cj-kpi-big mono" id="dash-max-dd">0R</span>
                 </div>
             </div>
         </div>
 
-        <!-- Calendar Heatmap -->
-        <div class="calendar-heatmap-container">
-            <div class="chart-header">
-                <h3 class="card-title">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
-                    Daily P&amp;L Heatmap (Past 60 Days)
-                </h3>
-                <span class="text-muted" style="font-size:0.8rem;">Green = Profit, Red = Loss</span>
+        <!-- Primary 2 Charts (Screenshot 3: Daily Net Cumulative P&L + Risk:Reward Plot) -->
+        <div class="charts-grid cj-primary-charts">
+            <div class="chart-container">
+                <div class="chart-header">
+                    <div>
+                        <h3 class="card-title" style="margin-bottom:2px;">Daily Net Cumulative P&amp;L</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Your P&amp;L accumulated over the course of each trading day</span>
+                    </div>
+                </div>
+                <div class="chart-wrapper">
+                    <canvas id="daily-cum-pnl-canvas"></canvas>
+                </div>
             </div>
-            <div id="calendar-heatmap-grid" class="heatmap-grid"></div>
+
+            <div class="chart-container">
+                <div class="chart-header">
+                    <div>
+                        <h3 class="card-title" style="margin-bottom:2px;">Risk:Reward Plot</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Individual trades with Risk on X-Axis and Reward on Y-Axis</span>
+                    </div>
+                    <select id="dash-rr-mode" class="form-input form-input-xs" style="width:auto;">
+                        <option value="rpt">RPT</option>
+                        <option value="rmult">R-Multiple</option>
+                    </select>
+                </div>
+                <div class="chart-wrapper">
+                    <canvas id="rr-scatter-canvas"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Clean Account Capital & Equity Summary Strip -->
+        <div class="cj-account-strip">
+            <div class="cj-acc-item"><span>Starting Capital</span><strong class="mono" id="sv-portfolio">—</strong></div>
+            <div class="cj-acc-item"><span>Available Cash</span><strong class="mono" id="sv-cash">—</strong></div>
+            <div class="cj-acc-item"><span>Realised P&amp;L</span><strong class="mono" id="sv-realised">—</strong> <small id="sv-realised-pct"></small></div>
+            <div class="cj-acc-item"><span>Unrealised P&amp;L</span><strong class="mono" id="sv-unrealised">—</strong> <small id="sv-unrealised-pct"></small></div>
+            <div class="cj-acc-item"><span>Total Equity</span><strong class="mono" id="sv-total">—</strong> <small id="sv-return"></small></div>
+        </div>
+
+        <!-- Secondary Strategy & Breakdown Charts (Collapsible / Clean Details) -->
+        <details class="cj-more-analytics-details" open>
+            <summary class="cj-details-summary">More Strategy &amp; Mistake Breakdown Charts</summary>
+            <div class="stats-panel analytics-stats-hero hidden" aria-hidden="true">
+                <span id="analytics-win-badge"></span>
+                <span id="analytics-win-rate"></span>
+                <span id="analytics-win-count"></span>
+                <span id="analytics-profit-factor"></span>
+                <span id="analytics-pf-sub"></span>
+                <span id="analytics-payoff-ratio"></span>
+                <span id="analytics-payoff-sub"></span>
+                <span id="analytics-expectancy"></span>
+                <span id="analytics-expectancy-r"></span>
+                <span id="analytics-streaks"></span>
+                <span id="analytics-curr-streak"></span>
+                <span id="analytics-avg-days"></span>
+                <span id="analytics-days-sub"></span>
+            </div>
+            <div class="charts-grid" style="margin-top:16px;">
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">Portfolio Equity Curve</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Cumulative Account Equity</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="equity-curve-canvas"></canvas></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">Win Rate % by Setup Strategy</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Winning Accuracy</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="winrate-setup-canvas"></canvas></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">R-Multiple Distribution</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Frequency in R</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="r-distribution-canvas"></canvas></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">Win / Loss Outcome Distribution</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Outcome Proportions</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="win-loss-donut-canvas"></canvas></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">Performance by Setup Strategy</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Total Realized ₹</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="setup-performance-canvas"></canvas></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-header">
+                        <h3 class="card-title">Cost of Mistakes Breakdown</h3>
+                        <span class="text-muted" style="font-size:0.78rem;">Capital Lost to Errors</span>
+                    </div>
+                    <div class="chart-wrapper"><canvas id="mistake-chart-canvas"></canvas></div>
+                </div>
+            </div>
+        </details>
+    </section>
+
+    <!-- ═══════════════ TAB: SUMMARY MATRIX (MONTHLY / QUARTERLY / YEARLY) ═══════════════ -->
+    <section id="content-summary" class="tab-content">
+        <div class="cj-trades-toolbar">
+            <div class="cj-toolbar-left">
+                <div class="cj-seg-group" id="summary-period-tabs">
+                    <button type="button" class="cj-seg-btn active" data-period="monthly">Monthly</button>
+                    <button type="button" class="cj-seg-btn" data-period="quarterly">Quarterly</button>
+                    <button type="button" class="cj-seg-btn" data-period="yearly">Yearly</button>
+                </div>
+                <select id="summary-filter-select" class="form-input cj-filter-select">
+                    <option value="all">All Trades</option>
+                    <option value="long">Long Only</option>
+                    <option value="short">Short Only</option>
+                </select>
+            </div>
+            <div class="cj-toolbar-right">
+                <span class="text-muted" style="font-size:0.8rem;" id="summary-period-info">Performance Matrix</span>
+            </div>
+        </div>
+
+        <!-- PC Matrix Table (Screenshots 5 & 7) -->
+        <div class="table-wrapper" id="summary-table-wrapper">
+            <table class="data-table cj-matrix-table" id="summary-matrix-table">
+                <thead id="summary-matrix-thead"></thead>
+                <tbody id="summary-matrix-tbody"></tbody>
+            </table>
+        </div>
+
+        <!-- Mobile Summary Cards -->
+        <div class="mobile-trade-cards-container" id="summary-cards-container"></div>
+    </section>
+
+    <!-- ═══════════════ TAB: FEED (CHRONOLOGICAL ACTIVITY STREAM) ═══════════════ -->
+    <section id="content-feed" class="tab-content">
+        <div class="cj-feed-layout">
+            <aside class="cj-feed-sidebar">
+                <h3 class="cj-feed-sidebar-title">Events</h3>
+                <div class="cj-feed-filters" id="feed-event-filters">
+                    <label class="cj-check-item"><input type="checkbox" value="open" checked><span>Open Trades</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="sl" checked><span>Current Stoploss Updates</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="pyramid" checked><span>Pyramid Trades</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="trim" checked><span>Partial Exits</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="exit" checked><span>Exit Trades</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="note" checked><span>Trade Notes</span></label>
+                    <label class="cj-check-item"><input type="checkbox" value="chart" checked><span>Trade Charts</span></label>
+                </div>
+            </aside>
+            <div class="cj-feed-main" id="feed-events-list">
+                <!-- Populated dynamically by renderActivityFeed() -->
+            </div>
+        </div>
+    </section>
+
+    <!-- ═══════════════ TAB: DIARY (NOTES, DAILY METRICS, CALENDAR) ═══════════════ -->
+    <section id="content-diary" class="tab-content">
+        <div class="cj-trades-toolbar">
+            <div class="cj-toolbar-left">
+                <div class="cj-seg-group" id="diary-subtabs">
+                    <button type="button" class="cj-seg-btn" data-diary="notes">Notes</button>
+                    <button type="button" class="cj-seg-btn active" data-diary="metrics">Metrics</button>
+                    <button type="button" class="cj-seg-btn" data-diary="calendar">Calendar</button>
+                </div>
+            </div>
+            <div class="cj-toolbar-right">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="document.querySelector('[data-tab=settings]')?.click()">Settings</button>
+            </div>
+        </div>
+
+        <!-- Diary Subview 1: Daily Metrics Table & Mobile Cards (Screenshot 9) -->
+        <div id="diary-view-metrics" class="diary-subview">
+            <div class="table-wrapper" id="diary-metrics-table-wrap">
+                <table class="data-table" id="diary-metrics-table">
+                    <thead>
+                        <tr>
+                            <th class="sticky-col">Date</th>
+                            <th class="num">New Trades</th>
+                            <th class="num">Open Till Date</th>
+                            <th class="num">Trades Closed</th>
+                            <th class="num">R Gained (Entry)</th>
+                            <th class="num">Profit (Entry)</th>
+                            <th class="num">Exposure</th>
+                            <th class="num">Total Open Risk</th>
+                            <th class="num">R Gained (Closed)</th>
+                            <th class="num">Net Profit (Closed)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="diary-metrics-tbody"></tbody>
+                </table>
+            </div>
+            <div class="mobile-trade-cards-container" id="diary-metrics-cards"></div>
+        </div>
+
+        <!-- Diary Subview 2: Trading Notes -->
+        <div id="diary-view-notes" class="diary-subview hidden">
+            <div class="glass-card" style="margin-bottom:16px;">
+                <h3 class="card-title" style="margin-bottom:10px;">📝 Daily Trading Journal Note</h3>
+                <div class="form-row">
+                    <div class="form-group" style="max-width:200px;">
+                        <label class="form-label" for="diary-note-date">Date</label>
+                        <input type="date" id="diary-note-date" class="form-input">
+                    </div>
+                    <div class="form-group flex-2">
+                        <label class="form-label" for="diary-note-text">Market &amp; Mindset Observation</label>
+                        <textarea id="diary-note-text" class="form-input" rows="2" placeholder="Write key lessons, market observations, or emotional notes for today..."></textarea>
+                    </div>
+                </div>
+                <button type="button" id="btn-save-diary-note" class="btn btn-primary btn-sm">💾 Save Note</button>
+            </div>
+            <div id="diary-notes-list" class="cj-notes-list"></div>
+        </div>
+
+        <!-- Diary Subview 3: P&L Calendar Heatmap -->
+        <div id="diary-view-calendar" class="diary-subview hidden">
+            <div class="calendar-heatmap-container" style="margin-top:0;">
+                <div class="chart-header">
+                    <h3 class="card-title">Daily P&amp;L Heatmap (Past 60 Days)</h3>
+                    <span class="text-muted" style="font-size:0.8rem;">Green = Profit, Red = Loss</span>
+                </div>
+                <div id="calendar-heatmap-grid" class="heatmap-grid"></div>
+            </div>
         </div>
     </section>
 
@@ -1296,10 +1505,30 @@
             <div class="settings-section">
                 <h2 class="section-title">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="M12 2a10 10 0 0 1 10 10c0 4.42-3 8-7 8a4 4 0 0 1-4-4c0-1.1.9-2 2-2h1a2 2 0 0 0 2-2 2 2 0 0 0-2-2h-3a7 7 0 0 0-7 7"/></svg>
-                    Theme &amp; Font Sizing (Light &amp; Dark Modes)
+                    Display, Eye-Care Themes &amp; Font Size
                 </h2>
-                <p class="section-desc">Choose between crisp light/white themes or glare-free dark themes with custom text size scaling.</p>
-                <div class="form-row">
+                <p class="section-desc">Switch between glare-free dark modes and clean daylight themes, or adjust text size for reading comfort.</p>
+
+                <div class="settings-ergonomics-bar">
+                    <div class="theme-picker-container" title="Select Eye-Friendly Dark &amp; Light Themes">
+                        <span class="theme-picker-label">QUICK THEME</span>
+                        <button type="button" class="theme-pill-btn theme-pill-light-white" data-theme="light-white" title="Pure White / Clean Light Mode"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-warm-paper" data-theme="warm-paper" title="Warm Paper / Ivory Eye-Care Mode"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-slate-calm active" data-theme="slate-calm" title="Slate Calm (Default Soft Dark)"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-warm-amber" data-theme="warm-amber" title="Warm Amber (Zero Blue-Light Night Shift)"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-forest-pine" data-theme="forest-pine" title="Forest Pine (Natural Green Eye-Rest)"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-midnight-navy" data-theme="midnight-navy" title="Midnight Navy (Deep Calm Indigo)"></button>
+                        <button type="button" class="theme-pill-btn theme-pill-charcoal-matte" data-theme="charcoal-matte" title="Charcoal Matte (Anti-Glare Dark)"></button>
+                    </div>
+
+                    <div class="font-scale-container" title="Adjust Text Size for Eye Comfort">
+                        <button type="button" class="font-scale-btn" data-size="standard" title="Standard Size (15px)">A-</button>
+                        <button type="button" class="font-scale-btn active" data-size="comfortable" title="Comfortable Size (16px)">A</button>
+                        <button type="button" class="font-scale-btn" data-size="large" title="Large / Relaxed (17.5px)">A+</button>
+                    </div>
+                </div>
+
+                <div class="form-row mt-md">
                     <div class="form-group" style="max-width:340px;">
                         <label class="form-label" for="theme-select-dropdown">Selected Theme</label>
                         <select id="theme-select-dropdown" class="form-input">
@@ -1320,8 +1549,8 @@
                         <label class="form-label" for="font-size-dropdown">Reading Font Size</label>
                         <select id="font-size-dropdown" class="form-input">
                             <option value="standard">Standard Size (15px)</option>
-                            <option value="comfortable" selected>Comfortable (16.5px)</option>
-                            <option value="large">Large / Relaxed (18px)</option>
+                            <option value="comfortable" selected>Comfortable (16px)</option>
+                            <option value="large">Large / Relaxed (17.5px)</option>
                         </select>
                     </div>
                 </div>
@@ -1409,9 +1638,12 @@
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
                         Restore / Import File
                     </label>
+                    <button type="button" class="btn btn-primary" id="btn-open-broker-import-modal">
+                        📥 Angel One / Broker TradeBook Importer
+                    </button>
                     <input type="file" id="import-file-input" accept=".xlsx,.csv,.json" class="sr-only">
                 </div>
-                <p class="form-hint mt-sm">Supports Excel (.xlsx), CSV, and JSON backup files with auto-detection.</p>
+                <p class="form-hint mt-sm">Supports Angel One TradeBook (.xlsx / .csv), standard Excel/CSV, and JSON backup files with FIFO auto-matching.</p>
             </div>
 
             <!-- Demo & Data Reset -->
@@ -1768,9 +2000,12 @@
                     </div>
                 </div>
 
-                <div class="modal-footer" style="margin-top: 18px; padding-top: 14px; display:flex; justify-content:flex-end; gap:10px;">
-                    <button type="button" class="btn btn-secondary" id="btn-cancel-edit-trade">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="btn-save-edit-trade">💾 Save Trade Changes</button>
+                <div class="modal-footer" style="margin-top: 18px; padding-top: 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-delete-from-edit-open">🗑️ Delete Trade</button>
+                    <div style="display:flex; gap:10px;">
+                        <button type="button" class="btn btn-secondary" id="btn-cancel-edit-trade">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="btn-save-edit-trade">💾 Save Trade Changes</button>
+                    </div>
                 </div>
             </form>
         </div>
@@ -1933,9 +2168,12 @@
                     </label>
                 </div>
 
-                <div class="modal-footer" style="margin-top: 18px; padding-top: 14px; display:flex; justify-content:flex-end; gap:10px;">
-                    <button type="button" class="btn btn-secondary" id="btn-cancel-edit-closed-trade">Cancel</button>
-                    <button type="submit" class="btn btn-primary" id="btn-save-edit-closed-trade">💾 Save Closed Trade Changes</button>
+                <div class="modal-footer" style="margin-top: 18px; padding-top: 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-danger btn-sm" id="btn-delete-from-edit-closed">🗑️ Delete Trade</button>
+                    <div style="display:flex; gap:10px;">
+                        <button type="button" class="btn btn-secondary" id="btn-cancel-edit-closed-trade">Cancel</button>
+                        <button type="submit" class="btn btn-primary" id="btn-save-edit-closed-trade">💾 Save Closed Trade Changes</button>
+                    </div>
                 </div>
             </form>
         </div>
@@ -2043,28 +2281,63 @@
 </div>
 
 <!-- ═══════════════ CLOSE TRADE MODAL ═══════════════ -->
+<!-- ═══════════════ CLOSE TRADE / MULTI-EXIT (PARTIAL BOOKING) MODAL ═══════════════ -->
 <div id="close-trade-modal" class="modal-overlay hidden">
-    <div class="modal">
+    <div class="modal modal-lg">
         <div class="modal-header">
-            <h3>Close Trade — <span id="close-trade-stock"></span></h3>
+            <h3>Book Exit / Close Trade — <span id="close-trade-stock"></span></h3>
             <button class="modal-close-btn" id="btn-modal-x">&times;</button>
         </div>
         <div class="modal-body">
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label" for="close-sell-date">Exit Date</label>
-                    <input type="date" id="close-sell-date" class="form-input" required>
+            <!-- Quick Partial Booking & Add Exit Lot Toolbar -->
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="form-label" style="margin:0; font-size:0.78rem;">Quick Exit Qty:</span>
+                    <button type="button" class="btn-qty-pct-chip" data-pct="25">25%</button>
+                    <button type="button" class="btn-qty-pct-chip" data-pct="50">50%</button>
+                    <button type="button" class="btn-qty-pct-chip" data-pct="75">75%</button>
+                    <button type="button" class="btn-qty-pct-chip active" data-pct="100">100% (Full)</button>
                 </div>
-                <div class="form-group">
-                    <label class="form-label" for="close-sell-price">Exit Price (₹)</label>
-                    <input type="number" id="close-sell-price" class="form-input" step="0.01" min="0" required placeholder="0.00">
-                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-add-close-lot" style="font-size:0.78rem; padding:4px 10px;">
+                    ➕ Add Another Exit Lot
+                </button>
             </div>
+
+            <!-- Multiple Exit Tranches Table -->
+            <div id="close-exit-lots-list" class="exit-lots-container"></div>
+
+            <!-- Live Partial Booking / Full Close Summary -->
+            <div id="close-exit-summary" class="preview-card" style="margin:12px 0; padding:10px 14px; background:var(--bg-sub);">
+                <div class="preview-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:8px;">
+                    <div class="preview-item">
+                        <span class="preview-label">Exiting Qty</span>
+                        <span class="preview-value mono" id="close-sum-exit-qty">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Remaining Open</span>
+                        <span class="preview-value mono" id="close-sum-rem-qty">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Avg Exit Price</span>
+                        <span class="preview-value mono" id="close-sum-avg-price">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Realized P&amp;L</span>
+                        <span class="preview-value mono" id="close-sum-pnl">—</span>
+                    </div>
+                </div>
+                <div id="close-sum-status-note" style="margin-top:8px; font-size:0.8rem; font-weight:700; color:var(--accent-primary);"></div>
+            </div>
+
+            <!-- Legacy hidden inputs synced automatically with primary exit lot -->
+            <input type="hidden" id="close-sell-date">
+            <input type="hidden" id="close-sell-price">
 
             <div class="form-group">
                 <label class="form-label" for="close-selling-reason">Exit Trigger / Reason</label>
                 <select id="close-selling-reason" class="form-input">
                     <option value="Target achieved">🎯 Target achieved</option>
+                    <option value="Partial Profit Booking">✂️ Partial profit booking</option>
                     <option value="Trailing stoploss hit">🛡️ Trailing stoploss hit</option>
                     <option value="Stoploss hit">🛑 Initial stoploss hit</option>
                     <option value="Trend / EMA broken">📉 Trend / EMA broken</option>
@@ -2075,19 +2348,21 @@
                 <input type="text" id="close-reason-custom" class="form-input mt-sm hidden" placeholder="Type custom exit reason...">
             </div>
 
-            <div class="form-group">
-                <label class="form-label">Trade Execution Rating (1 - 5 Stars)</label>
-                <div id="close-star-rating" class="star-rating"></div>
-            </div>
+            <div id="close-full-review-fields">
+                <div class="form-group">
+                    <label class="form-label">Trade Execution Rating (1 - 5 Stars)</label>
+                    <div id="close-star-rating" class="star-rating"></div>
+                </div>
 
-            <div class="form-group">
-                <label class="form-label">Mistake Tags (Select any applicable)</label>
-                <div class="tag-grid" id="close-mistake-tags"></div>
-            </div>
+                <div class="form-group">
+                    <label class="form-label">Mistake Tags (Select any applicable)</label>
+                    <div class="tag-grid" id="close-mistake-tags"></div>
+                </div>
 
-            <div class="form-group">
-                <label class="form-label" for="close-remarks">Post-Mortem Review &amp; Lessons Learned</label>
-                <textarea id="close-remarks" class="form-input" rows="3" placeholder="What did you do right? What could be improved in execution?"></textarea>
+                <div class="form-group">
+                    <label class="form-label" for="close-remarks">Post-Mortem Review &amp; Lessons Learned</label>
+                    <textarea id="close-remarks" class="form-input" rows="3" placeholder="What did you do right? What could be improved in execution?"></textarea>
+                </div>
             </div>
         </div>
         <div class="modal-footer">
@@ -2105,9 +2380,19 @@
             <button class="modal-close-btn" id="btn-partial-modal-x">&times;</button>
         </div>
         <div class="modal-body">
-            <p class="section-desc" id="partial-available-qty"></p>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                <p class="section-desc" id="partial-available-qty" style="margin:0;"></p>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-partial-open-multilot" style="font-size:0.75rem; padding:3px 8px;">📑 Multiple Exit Lots</button>
+            </div>
             <div class="form-group">
-                <label class="form-label" for="partial-qty-input">Shares to Sell</label>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <label class="form-label" for="partial-qty-input" style="margin:0;">Shares to Sell</label>
+                    <div style="display:flex; gap:4px;">
+                        <button type="button" class="btn-partial-pct-chip" data-pct="25">25%</button>
+                        <button type="button" class="btn-partial-pct-chip" data-pct="50">50%</button>
+                        <button type="button" class="btn-partial-pct-chip" data-pct="75">75%</button>
+                    </div>
+                </div>
                 <input type="number" id="partial-qty-input" class="form-input" step="1" min="1" required>
             </div>
             <div class="form-group">
@@ -2121,6 +2406,9 @@
             <div class="form-group">
                 <label class="form-label" for="partial-reason-input">Reason</label>
                 <input type="text" id="partial-reason-input" class="form-input" value="Booked partial profit at 2R">
+            </div>
+            <div id="partial-preview-strip" class="preview-card" style="padding:8px 12px; font-size:0.82rem; background:var(--bg-sub);">
+                Booked P&amp;L Preview: <strong id="partial-preview-pnl" class="mono">—</strong>
             </div>
         </div>
         <div class="modal-footer">
@@ -2144,30 +2432,208 @@
     </div>
 </div>
 
-<!-- ═══════════════ ADD CAPITAL MODAL ═══════════════ -->
+<!-- ═══════════════ SHIFT / TRAIL STOPLOSS (NEW SL) MODAL ═══════════════ -->
+<div id="shift-sl-modal" class="modal-overlay hidden">
+    <div class="modal modal-sm">
+        <div class="modal-header">
+            <h3 id="shift-sl-title">🛡️ Trail / Shift Stoploss (New SL)</h3>
+            <button class="modal-close-btn" id="btn-shift-sl-x">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="preview-card" style="margin-bottom:12px; padding:10px 12px; background:var(--bg-sub);">
+                <div class="preview-grid" style="grid-template-columns:repeat(2, 1fr); gap:8px;">
+                    <div class="preview-item">
+                        <span class="preview-label">Avg Buy Price</span>
+                        <span class="preview-value mono" id="shift-sl-avg-buy">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Live CMP</span>
+                        <span class="preview-value mono" id="shift-sl-cmp">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Initial SL (1R)</span>
+                        <span class="preview-value mono text-muted" id="shift-sl-initial">—</span>
+                    </div>
+                    <div class="preview-item">
+                        <span class="preview-label">Current Active SL</span>
+                        <span class="preview-value mono text-loss" id="shift-sl-current">—</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">
+                    <label class="form-label" for="shift-sl-new-price" style="margin:0;">New Stoploss Level (₹)</label>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                        <button type="button" class="btn-sl-shift-preset" data-preset="breakeven" title="Move SL to Cost (Breakeven)">Cost / BE</button>
+                        <button type="button" class="btn-sl-shift-preset" data-preset="cmp5" title="Set 5% below CMP">-5% CMP</button>
+                        <button type="button" class="btn-sl-shift-preset" data-preset="lock5" title="Lock +5% above Avg Buy">+5% Lock</button>
+                    </div>
+                </div>
+                <input type="number" id="shift-sl-new-price" class="form-input" step="0.05" min="0" required placeholder="Enter new SL price">
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label" for="shift-sl-date">Shift Date</label>
+                    <input type="date" id="shift-sl-date" class="form-input" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="shift-sl-reason">Reason</label>
+                    <select id="shift-sl-reason" class="form-input">
+                        <option value="Moved to Breakeven (Risk-Free)">🛡️ Moved to Cost (Risk-Free)</option>
+                        <option value="Trailing Higher Low">📈 Trailing Higher Low</option>
+                        <option value="20 EMA / Moving Avg Trail">〰️ 20 EMA / MA Trail</option>
+                        <option value="Pyramid / Scale-In SL Shift">🧱 Pyramid SL Shift</option>
+                        <option value="Custom Trail">✏️ Custom Trail</option>
+                    </select>
+                </div>
+            </div>
+
+            <div id="shift-sl-preview-strip" class="preview-card" style="padding:8px 12px; font-size:0.82rem; background:var(--bg-sub); margin-bottom:10px;">
+                <span id="shift-sl-preview-text">Enter new SL to preview risk reduction / locked profit.</span>
+            </div>
+
+            <div id="shift-sl-history-wrap" class="hidden">
+                <h4 class="form-label" style="margin-bottom:6px; font-size:0.8rem;">Previous SL Shifts</h4>
+                <div id="shift-sl-history-list" style="max-height:130px; overflow-y:auto; font-size:0.78rem;"></div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" id="btn-cancel-shift-sl">Cancel</button>
+            <button class="btn btn-primary" id="btn-confirm-shift-sl">Update New SL</button>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════════ SMART BROKER TRADEBOOK IMPORTER MODAL ═══════════════ -->
+<div id="broker-import-modal" class="modal-overlay hidden">
+    <div class="modal modal-xl">
+        <div class="modal-header">
+            <h3>📥 Smart Broker TradeBook Importer (Angel One / Excel / CSV)</h3>
+            <button class="modal-close-btn" id="btn-broker-import-x">&times;</button>
+        </div>
+        <div class="modal-body">
+            <!-- Step 1: Upload or Paste -->
+            <div class="broker-upload-box" id="broker-upload-panel">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <div>
+                        <strong style="font-size:0.95rem;">Select your Broker TradeBook (.xlsx or .csv) OR paste raw CSV below</strong>
+                        <p class="form-hint" style="margin:2px 0 0;">Automatically handles header summary rows, Excel dates, split Trade IDs, 0-qty brokerage rows, FIFO Buy/Sell matching, multiple Scale-Ins, and Partial Exits.</p>
+                    </div>
+                    <label class="btn btn-primary btn-sm" for="broker-file-input" style="cursor:pointer;">
+                        📂 Choose .xlsx / .csv File
+                    </label>
+                    <input type="file" id="broker-file-input" accept=".xlsx,.xls,.csv" class="sr-only">
+                </div>
+                <textarea id="broker-csv-paste" class="form-input mono" rows="3" placeholder="Or paste Angel One TradeBook CSV text here directly..." style="font-size:0.76rem;"></textarea>
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-parse-pasted-csv">🔍 Parse Pasted CSV</button>
+                </div>
+            </div>
+
+            <!-- Step 2: Live Preview & Import Options -->
+            <div id="broker-preview-panel" class="hidden" style="margin-top:14px;">
+                <div class="preview-card" style="padding:12px 14px; background:var(--bg-sub); margin-bottom:12px;">
+                    <div id="broker-meta-summary" class="preview-grid" style="grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px;"></div>
+                </div>
+
+                <!-- Filters & Settings Row -->
+                <div class="broker-options-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:12px;">
+                    <div class="preview-card" style="padding:10px 12px;">
+                        <div class="form-label" style="margin-bottom:6px; font-size:0.8rem;">Include Segments</div>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-seg-delivery" checked><span>Equity Delivery (Swing) <strong id="imp-cnt-delivery" class="mono"></strong></span></label>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-seg-intraday" checked><span>Equity Intraday <strong id="imp-cnt-intraday" class="mono"></strong></span></label>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-seg-futures" checked><span>Futures / Options / MCX <strong id="imp-cnt-futures" class="mono"></strong></span></label>
+                    </div>
+
+                    <div class="preview-card" style="padding:10px 12px;">
+                        <label class="form-label" for="broker-default-sl-pct" style="font-size:0.8rem; margin-bottom:4px;">Default Initial SL % (for 1R &amp; Risk)</label>
+                        <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px;">
+                            <input type="number" id="broker-default-sl-pct" class="form-input" value="5" min="0" max="50" step="0.5" style="width:90px; padding:5px 8px;">
+                            <span style="font-size:0.78rem; color:var(--text-sub);">% (Default 5% SL)</span>
+                        </div>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-include-charges" checked><span>Deduct Trade Charges in Net P&amp;L</span></label>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-nontrade-ledger"><span>Log Non-Trade Charges in Ledger</span></label>
+                    </div>
+
+                    <div class="preview-card" style="padding:10px 12px;">
+                        <div class="form-label" style="margin-bottom:6px; font-size:0.8rem;">Import Mode &amp; Duplicate Guard</div>
+                        <select id="broker-import-mode" class="form-input" style="padding:6px 8px; font-size:0.82rem; margin-bottom:8px;">
+                            <option value="merge">Merge (Skip Duplicates by Order ID)</option>
+                            <option value="replace">Replace All Current Journal Trades</option>
+                        </select>
+                        <label class="cj-check-item"><input type="checkbox" id="imp-skip-preperiod" checked><span>Skip Pre-Period Exits (<span id="imp-cnt-preperiod">0</span>)</span></label>
+                    </div>
+                </div>
+
+                <!-- Pre-Period Warning Box -->
+                <div id="broker-preperiod-box" class="hidden" style="margin-bottom:12px; padding:10px 12px; border-radius:8px; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); font-size:0.8rem;"></div>
+
+                <!-- Preview Table -->
+                <div class="table-wrapper" style="max-height:260px; overflow-y:auto;">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Stock / Contract</th>
+                                <th>Segment</th>
+                                <th>Status</th>
+                                <th>Entry Date</th>
+                                <th class="num">Qty (Lots)</th>
+                                <th class="num">Avg Buy</th>
+                                <th class="num">SL (5%)</th>
+                                <th class="num">Exit / CMP</th>
+                                <th class="num">Charges</th>
+                                <th class="num">Net P&amp;L</th>
+                            </tr>
+                        </thead>
+                        <tbody id="broker-preview-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <span id="broker-ready-summary" style="font-size:0.82rem; color:var(--text-sub); font-weight:600;">Select a file or paste CSV to preview reconstructed trades.</span>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-ghost" id="btn-cancel-broker-import">Cancel</button>
+                <button class="btn btn-primary hidden" id="btn-confirm-broker-import">✅ Import Trades to Journal</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════════ ADD / WITHDRAW FUND MODAL ═══════════════ -->
 <div id="add-capital-modal" class="modal-overlay hidden">
     <div class="modal modal-sm">
         <div class="modal-header">
-            <h3>Add Capital Entry</h3>
+            <h3>💰 Manage Trading Fund (Add / Withdraw)</h3>
             <button class="modal-close-btn" id="btn-capital-modal-x">&times;</button>
         </div>
         <div class="modal-body">
+            <div class="preview-card" style="padding:8px 12px; background:var(--bg-sub); margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.8rem;">
+                <span>Added Fund: <strong class="mono" id="cap-modal-added">₹0</strong></span>
+                <span>Total Fund: <strong class="mono" id="cap-modal-total">₹0</strong></span>
+            </div>
+            <div class="cj-seg-group" id="cap-mode-toggle" style="width:100%; margin-bottom:12px;">
+                <button type="button" class="cj-seg-btn active" id="btn-cap-mode-add" style="flex:1;">➕ Deposit (+ Add Fund)</button>
+                <button type="button" class="cj-seg-btn" id="btn-cap-mode-withdraw" style="flex:1;">➖ Withdraw (- Remove)</button>
+            </div>
             <div class="form-group">
                 <label class="form-label" for="capital-date">Date</label>
                 <input type="date" id="capital-date" class="form-input" required>
             </div>
             <div class="form-group">
                 <label class="form-label" for="capital-desc">Description / Memo</label>
-                <input type="text" id="capital-desc" class="form-input" required placeholder="e.g. Additional Deposit, Starting Funds...">
+                <input type="text" id="capital-desc" class="form-input" required placeholder="e.g. Bank Deposit, Fund Added, Profit Withdrawal...">
             </div>
             <div class="form-group">
                 <label class="form-label" for="capital-amount">Amount (₹)</label>
-                <input type="number" id="capital-amount" class="form-input" step="1000" required placeholder="Positive = Deposit, Negative = Withdrawal">
+                <input type="number" id="capital-amount" class="form-input" step="any" min="1" required placeholder="Enter amount e.g. 50000">
             </div>
         </div>
         <div class="modal-footer">
             <button class="btn btn-ghost" id="btn-cancel-capital">Cancel</button>
-            <button class="btn btn-primary" id="btn-confirm-capital">Save Entry</button>
+            <button class="btn btn-primary" id="btn-confirm-capital">Save Fund Entry</button>
         </div>
     </div>
 </div>
@@ -2490,7 +2956,7 @@
 </div>
 
 <!-- ═══════════════ WEBSITE-GRADE AUTHENTICATION & TRADER PORTAL ═══════════════ -->
-<div id="auth-portal-overlay" class="modal-overlay hidden" style="z-index:9999; backdrop-filter:blur(10px); background:rgba(0,0,0,0.85);">
+<div id="auth-portal-overlay" class="modal-overlay" style="z-index:99999; backdrop-filter:blur(14px); background:rgba(10,15,30,0.92);">
     <div class="auth-portal-card">
         <!-- Brand Header -->
         <div class="auth-brand-header">
@@ -2499,6 +2965,10 @@
             </div>
             <h2 class="auth-brand-title">Swing Trading Terminal</h2>
             <p class="auth-brand-sub">Professional Multi-Trader Journal &amp; Risk Analytics Portal</p>
+            <div style="display:inline-flex; align-items:center; gap:6px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); padding:3px 10px; border-radius:12px; margin-top:8px; font-size:0.75rem; color:#10b981; font-weight:700;">
+                <span style="width:7px; height:7px; background:#10b981; border-radius:50%; box-shadow:0 0 8px #10b981;"></span>
+                <span>Protected Online Trading Portal</span>
+            </div>
         </div>
 
         <!-- Auth Mode Switcher Tabs -->
@@ -2515,13 +2985,14 @@
         <div id="auth-view-login" class="auth-tab-view active">
             <form id="auth-login-form" autocomplete="off">
                 <div class="form-group" style="margin-bottom:14px;">
-                    <label class="form-label" for="auth-login-id">
-                        👤 Trader ID / Mobile Number
+                    <label class="form-label" for="auth-login-id" style="display:flex; justify-content:space-between; align-items:center;">
+                        <span>👤 Trader ID / Mobile Number</span>
+                        <span style="font-size:0.75rem; color:var(--text-sub); font-weight:normal;">e.g. usr_ganesh</span>
                     </label>
-                    <input type="text" id="auth-login-id" class="form-input" placeholder="e.g. 9226979531 or usr_ganesh" required autocomplete="username">
+                    <input type="text" id="auth-login-id" class="form-input" placeholder="Enter Trader ID or Mobile..." required autocomplete="username">
                 </div>
 
-                <div class="form-group" style="margin-bottom:14px;">
+                <div class="form-group" style="margin-bottom:12px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
                         <label class="form-label" for="auth-login-password" style="margin:0;">
                             🔒 Password
@@ -2529,8 +3000,16 @@
                         <button type="button" class="btn-toggle-pwd" id="btn-toggle-login-pwd" title="Show/Hide Password">👁️ Show</button>
                     </div>
                     <div class="pwd-input-wrap">
-                        <input type="password" id="auth-login-password" class="form-input" placeholder="Enter password" required autocomplete="current-password">
+                        <input type="password" id="auth-login-password" class="form-input" placeholder="Enter password (Ganesh PW: 1234)" required autocomplete="current-password">
                     </div>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; font-size:0.82rem;">
+                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text-sub); margin:0;">
+                        <input type="checkbox" id="auth-remember-me" checked style="accent-color:var(--accent-primary); width:16px; height:16px;">
+                        <span>Keep me logged in</span>
+                    </label>
+                    <span style="color:var(--text-sub); font-size:0.76rem;">Default PW: <strong style="color:#10b981;">1234</strong></span>
                 </div>
 
                 <div id="auth-login-error" class="auth-error-msg hidden"></div>
@@ -2541,14 +3020,17 @@
 
                 <!-- Quick Fast Access Shortcuts -->
                 <div class="auth-quick-logins">
-                    <div class="auth-quick-title">⚡ 1-Click Fast Login:</div>
+                    <div class="auth-quick-title">⚡ Fast Credentials Fill (Click to test):</div>
                     <div class="auth-quick-buttons">
-                        <button type="button" class="auth-quick-chip" id="btn-quick-admin-login" title="Login as Master Desk Admin">
+                        <button type="button" class="auth-quick-chip" id="btn-quick-ganesh-login" title="Fill Ganesh credentials (Password: 1234)">
+                            👤 <strong>Ganesh</strong> (PW: 1234)
+                        </button>
+                        <button type="button" class="auth-quick-chip" id="btn-quick-admin-login" title="Fill Admin credentials (Password: Praveer@2503)">
                             👑 <strong>Admin</strong> (9226979531)
                         </button>
-                        <button type="button" class="auth-quick-chip" id="btn-quick-ganesh-login" title="Login as Pro Swing Trader Ganesh">
-                            👤 <strong>Ganesh</strong> (1234)
-                        </button>
+                    </div>
+                    <div style="margin-top:8px; font-size:0.75rem; color:var(--text-sub); text-align:center;">
+                        🔒 All accounts require strict password verification.
                     </div>
                 </div>
             </form>
@@ -2716,37 +3198,82 @@
     </div>
 </div>
 
+<!-- ═══════════════ MOBILE "MORE TOOLS" DRAWER SHEET ═══════════════ -->
+<div id="mobile-more-sheet" class="mobile-more-sheet hidden">
+    <div class="mobile-more-backdrop" id="mobile-more-backdrop"></div>
+    <div class="mobile-more-panel">
+        <div class="mobile-more-handle"></div>
+        <div class="mobile-more-header">
+            <span>All Workspace Views</span>
+            <button type="button" class="mobile-more-close" id="btn-close-mob-more">&times;</button>
+        </div>
+        <div class="mobile-more-grid">
+            <button type="button" class="mob-more-tile" data-tab="entry">
+                <span class="mob-more-icon">➕</span>
+                <span class="mob-more-title">New Trade</span>
+                <span class="mob-more-sub">Log Entry &amp; SL</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="journals">
+                <span class="mob-more-icon">📓</span>
+                <span class="mob-more-title">Journals</span>
+                <span class="mob-more-sub">Switch / Create</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="summary">
+                <span class="mob-more-icon">📑</span>
+                <span class="mob-more-title">Summary</span>
+                <span class="mob-more-sub">Monthly &amp; Yearly</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="feed">
+                <span class="mob-more-icon">📰</span>
+                <span class="mob-more-title">Activity Feed</span>
+                <span class="mob-more-sub">Orders &amp; Logs</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="shwas">
+                <span class="mob-more-icon">🫁</span>
+                <span class="mob-more-title">Market Shwas <span class="badge" id="mob-shwas-badge" style="background:#16a34a; color:#fff; font-size:0.65rem;">76%</span></span>
+                <span class="mob-more-sub">Breadth &amp; FII/DII</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="calculator">
+                <span class="mob-more-icon">🧮</span>
+                <span class="mob-more-title">Position Sizer</span>
+                <span class="mob-more-sub">Risk &amp; Qty Planner</span>
+            </button>
+            <button type="button" class="mob-more-tile" data-tab="settings">
+                <span class="mob-more-icon">⚙️</span>
+                <span class="mob-more-title">Ledger &amp; Settings</span>
+                <span class="mob-more-sub">Themes, Capital, Export</span>
+            </button>
+            <button type="button" class="mob-more-tile admin-only-tab hidden" data-tab="admin" id="mob-tab-btn-admin">
+                <span class="mob-more-icon">👑</span>
+                <span class="mob-more-title">Admin Portal</span>
+                <span class="mob-more-sub">Traders &amp; Access</span>
+            </button>
+        </div>
+    </div>
+</div>
+
 <!-- ═══════════════ MOBILE BOTTOM NAVIGATION BAR ═══════════════ -->
 <nav class="mobile-bottom-nav" id="mobile-bottom-nav">
-    <button class="mob-nav-btn active" data-tab="entry">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
-        <span>New</span>
-    </button>
-    <button class="mob-nav-btn" data-tab="open">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-        <span>Open</span>
-        <span class="mob-badge" id="mob-open-count">0</span>
+    <button class="mob-nav-btn active" data-tab="charts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        <span>Dash</span>
     </button>
     <button class="mob-nav-btn" data-tab="closed">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-        <span>Closed</span>
+        <span>Trades</span>
     </button>
-    <button class="mob-nav-btn" data-tab="shwas">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/><circle cx="12" cy="12" r="2"/></svg>
-        <span>Shwas</span>
-        <span class="mob-badge" id="mob-shwas-badge" style="background:#10b981;">76%</span>
+    <button class="mob-nav-btn" data-tab="open">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        <span>Positions</span>
+        <span class="mob-badge" id="mob-open-count">0</span>
     </button>
-    <button class="mob-nav-btn" data-tab="charts">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
-        <span>Analytics</span>
+    <button class="mob-nav-btn" data-tab="diary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        <span>Diary</span>
     </button>
-    <button class="mob-nav-btn" data-tab="settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    <button class="mob-nav-btn" id="btn-mob-more" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         <span>More</span>
-    </button>
-    <button class="mob-nav-btn admin-only-tab hidden" data-tab="admin" id="mob-tab-btn-admin">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-        <span>Admin</span>
     </button>
 </nav>
 

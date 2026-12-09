@@ -57,14 +57,15 @@
             currency: '₹',
             riskThreshold: 6.0,
             defaultRiskPct: 1.0,
-            theme: 'slate-calm',
+            theme: 'light-white',
             fontSize: 'comfortable'
         },
         customSetups: [...DEFAULT_SETUPS],
         customMistakes: [...DEFAULT_MISTAKES],
         tempEntryImages: [],
         tempCloseImages: [],
-        marketShwas: null
+        marketShwas: null,
+        diaryNotes: []
     };
 
     // ─────────────────────────────────────────────────────────────
@@ -72,6 +73,7 @@
     // ─────────────────────────────────────────────────────────────
     const USERS_STORAGE_KEY = 'swing_journal_users_v2';
     const CURRENT_USER_KEY = 'swing_journal_active_user_id_v2';
+    const AUTH_SESSION_KEY = 'swing_journal_auth_session_user_v1';
     const GLOBAL_ENTRY_ACCESS_KEY = 'swing_journal_global_entry_access_v1';
     const LOGGED_OUT_KEY = 'swing_journal_is_logged_out_v1';
 
@@ -101,12 +103,12 @@
     ];
 
     let usersList = [];
-    let currentUser = DEFAULT_USERS[1]; // default to Ganesh
+    let currentUser = null; // Unauthenticated by default until login
     let adminInspectingUserId = null;
     let originalAdminUser = null;
 
     function getUserStorageKey(userId) {
-        return 'swing_trading_journal_data_user_' + (userId || currentUser.id);
+        return 'swing_trading_journal_data_user_' + (userId || (currentUser ? currentUser.id : 'usr_ganesh'));
     }
 
     function getDeviceId() {
@@ -127,9 +129,9 @@
             if (!Array.isArray(usersList) || usersList.length === 0) {
                 usersList = [...DEFAULT_USERS];
             } else {
-                // Ensure Master Admin account exists with exact credentials
-                let adminIdx = usersList.findIndex(u => u.id === MASTER_ADMIN_ID || u.role === 'admin');
-                if (adminIdx === -1) {
+                // 1. Ensure Master Admin account exists with exact credentials
+                let admin = usersList.find(u => u.id === MASTER_ADMIN_ID || u.role === 'admin');
+                if (!admin) {
                     usersList.unshift({
                         id: MASTER_ADMIN_ID,
                         name: 'Master Admin',
@@ -140,17 +142,39 @@
                         createdAt: 1700000000000
                     });
                 } else {
-                    usersList[adminIdx].id = MASTER_ADMIN_ID;
-                    usersList[adminIdx].password = MASTER_ADMIN_PW;
-                    usersList[adminIdx].role = 'admin';
-                    if (usersList[adminIdx].entryAccess === undefined) usersList[adminIdx].entryAccess = true;
+                    admin.id = MASTER_ADMIN_ID;
+                    admin.password = MASTER_ADMIN_PW;
+                    admin.role = 'admin';
+                    if (admin.entryAccess === undefined) admin.entryAccess = true;
                 }
 
-                // Ensure all users have a password (existing traders default to 1234) and entryAccess (default true)
+                // 2. Ensure Ganesh account exists with password strictly set to 1234
+                let ganesh = usersList.find(u => u.id === 'usr_ganesh' || (u.name && u.name.toLowerCase() === 'ganesh'));
+                if (!ganesh) {
+                    usersList.push({
+                        id: 'usr_ganesh',
+                        name: 'Ganesh',
+                        role: 'Pro Swing Trader',
+                        color: '#10b981',
+                        password: DEFAULT_USER_PW,
+                        entryAccess: true,
+                        createdAt: 1700000000000
+                    });
+                } else {
+                    ganesh.id = 'usr_ganesh';
+                    ganesh.name = 'Ganesh';
+                    ganesh.password = DEFAULT_USER_PW; // ALWAYS 1234
+                    if (ganesh.entryAccess === undefined) ganesh.entryAccess = true;
+                    delete ganesh.pin;
+                }
+
+                // 3. Ensure all registered users have password & entryAccess
                 usersList.forEach(u => {
                     if (u.id === MASTER_ADMIN_ID) {
                         u.password = MASTER_ADMIN_PW;
                         u.role = 'admin';
+                    } else if (u.id === 'usr_ganesh') {
+                        u.password = DEFAULT_USER_PW;
                     } else if (!u.password) {
                         u.password = u.pin || DEFAULT_USER_PW;
                     }
@@ -161,16 +185,32 @@
             }
             saveUsersList();
 
-            const activeId = localStorage.getItem(CURRENT_USER_KEY);
-            const found = usersList.find(u => u.id === activeId);
-            currentUser = found || usersList.find(u => u.id === 'usr_ganesh') || usersList[0];
+            // 4. Authenticated Session Check (Strict: No auto-login without active session)
+            const sessionUserId = localStorage.getItem(AUTH_SESSION_KEY) || sessionStorage.getItem(AUTH_SESSION_KEY);
+            const isExplicitlyLoggedOut = localStorage.getItem(LOGGED_OUT_KEY) === 'true';
+
+            if (sessionUserId && !isExplicitlyLoggedOut) {
+                const found = usersList.find(u => u.id === sessionUserId);
+                if (found) {
+                    currentUser = found;
+                } else {
+                    currentUser = null;
+                    localStorage.removeItem(AUTH_SESSION_KEY);
+                    sessionStorage.removeItem(AUTH_SESSION_KEY);
+                }
+            } else {
+                currentUser = null;
+            }
         } catch (e) {
             usersList = [...DEFAULT_USERS];
-            currentUser = usersList[1] || usersList[0];
+            currentUser = null;
         }
-        updateUserProfileHeader();
-        checkAdminPrivileges();
-        renderEntryAccessBanner();
+
+        if (currentUser) {
+            updateUserProfileHeader();
+            checkAdminPrivileges();
+            renderEntryAccessBanner();
+        }
     }
 
     function saveUsersList() {
@@ -235,6 +275,22 @@
         const modalDesc = document.getElementById('modal-active-desc');
         const modalPath = document.getElementById('modal-active-path');
 
+        if (!currentUser) {
+            if (avatarBadge) {
+                avatarBadge.textContent = '🔒';
+                avatarBadge.style.background = '#64748b';
+            }
+            if (headerName) headerName.textContent = 'Login';
+            if (modalAvatar) {
+                modalAvatar.textContent = '🔒';
+                modalAvatar.style.background = '#64748b';
+            }
+            if (modalName) modalName.textContent = 'Not Logged In';
+            if (modalDesc) modalDesc.textContent = 'Please enter password to unlock portal';
+            if (modalPath) modalPath.textContent = '/login';
+            return;
+        }
+
         const initial = (currentUser.name || 'G').charAt(0).toUpperCase();
         if (avatarBadge) {
             avatarBadge.textContent = initial;
@@ -257,7 +313,7 @@
         if (!listEl) return;
 
         listEl.innerHTML = usersList.map(u => {
-            const isActive = u.id === currentUser.id;
+            const isActive = !!(currentUser && u.id === currentUser.id);
             const initial = (u.name || 'T').charAt(0).toUpperCase();
             const userKey = getUserStorageKey(u.id);
             let tradeCount = 0;
@@ -317,25 +373,33 @@
     }
 
     function switchUser(targetUserId) {
-        if (!targetUserId || targetUserId === currentUser.id) return;
+        if (!targetUserId || (currentUser && targetUserId === currentUser.id)) return;
         const target = usersList.find(u => u.id === targetUserId);
         if (!target) return;
 
-        // If user has a password and is not currently Admin inspecting
-        if (target.password && !isAdmin(originalAdminUser)) {
-            const entered = prompt(`Enter password for ${target.name}:`);
-            if (entered !== target.password) {
-                showToast('Incorrect password.', 'error');
+        // If user is not currently Admin inspecting, verify password
+        if (!isAdmin(originalAdminUser)) {
+            const entered = prompt(`Enter password for ${target.name} (${target.id === 'usr_ganesh' ? 'Default: 1234' : 'Required'}):`);
+            if (!entered) return;
+            const targetPw = target.password || (target.id === 'usr_ganesh' ? DEFAULT_USER_PW : (target.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : DEFAULT_USER_PW));
+            if (entered.trim() !== targetPw) {
+                showToast('Incorrect password. Access denied.', 'error');
                 return;
             }
         }
 
         // Save current user state before leaving
-        saveState(true);
+        if (currentUser) {
+            saveState(true);
+        }
 
         // Switch active user
         currentUser = target;
+        localStorage.setItem(AUTH_SESSION_KEY, currentUser.id);
+        localStorage.setItem(LOGGED_OUT_KEY, 'false');
         localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+        document.body.classList.remove('user-unauthenticated');
+        hideAuthPortal();
         updateUserProfileHeader();
 
         // Load new user's partitioned state
@@ -690,12 +754,23 @@
     // AUTHENTICATION PORTAL (WEBSITE LOGIN & REGISTRATION)
     // ─────────────────────────────────────────────────────────────
     function logoutUser() {
-        // Disconnect realtime presence immediately
+        // Disconnect realtime presence and cloud listeners immediately
         if (myPresenceRef) {
             myPresenceRef.remove().catch(() => {});
+            myPresenceRef = null;
+        }
+        if (cloudDbRef) {
+            cloudDbRef.off();
+            cloudDbRef = null;
+        }
+        if (cloudPollInterval) {
+            clearInterval(cloudPollInterval);
+            cloudPollInterval = null;
         }
         updatePresenceDot(false);
         renderPresenceChips([]);
+
+        const prevUserName = currentUser ? currentUser.name : 'Trader';
 
         // If inspecting, exit inspection
         if (originalAdminUser) {
@@ -705,15 +780,22 @@
             document.getElementById('admin-inspection-banner')?.classList.add('hidden');
         }
 
-        // Mark session as logged out
+        // Mark session as logged out and wipe session tokens
         localStorage.setItem(LOGGED_OUT_KEY, 'true');
+        localStorage.removeItem(AUTH_SESSION_KEY);
+        sessionStorage.removeItem(AUTH_SESSION_KEY);
+        currentUser = null;
+
+        // Lock portal UI
+        document.body.classList.add('user-unauthenticated');
+        updateUserProfileHeader();
 
         // Close profile modal if open
         document.getElementById('auth-modal')?.classList.add('hidden');
 
-        // Show login portal
+        // Show login portal overlay
         showAuthPortal('login');
-        showToast(`Logged out from ${currentUser.name}. Journal locked.`, 'info');
+        showToast(`Logged out from ${prevUserName}. Journal locked.`, 'info');
     }
 
     function showLockScreen() {
@@ -725,6 +807,7 @@
         if (!overlay) return;
 
         overlay.classList.remove('hidden');
+        document.body.classList.add('user-unauthenticated');
         switchAuthTab(tab);
 
         // Clear error messages
@@ -737,6 +820,7 @@
     function hideAuthPortal() {
         const overlay = document.getElementById('auth-portal-overlay');
         if (overlay) overlay.classList.add('hidden');
+        document.body.classList.remove('user-unauthenticated');
     }
 
     function switchAuthTab(tabName) {
@@ -765,6 +849,7 @@
         const regForm = document.getElementById('auth-register-form');
         const btnTogglePwd = document.getElementById('btn-toggle-login-pwd');
         const pwdInput = document.getElementById('auth-login-password');
+        const idInput = document.getElementById('auth-login-id');
         const btnQuickAdmin = document.getElementById('btn-quick-admin-login');
         const btnQuickGanesh = document.getElementById('btn-quick-ganesh-login');
 
@@ -779,26 +864,45 @@
             btnTogglePwd.textContent = isPassword ? '🙈 Hide' : '👁️ Show';
         });
 
-        // Quick Login Shortcuts
+        // Quick Login Fast-Fill Shortcuts
         btnQuickAdmin?.addEventListener('click', () => {
-            const idInput = document.getElementById('auth-login-id');
             if (idInput) idInput.value = MASTER_ADMIN_ID;
             if (pwdInput) pwdInput.value = MASTER_ADMIN_PW;
-            loginForm?.requestSubmit ? loginForm.requestSubmit() : loginForm?.dispatchEvent(new Event('submit'));
+            idInput?.classList.add('auth-field-highlight');
+            pwdInput?.classList.add('auth-field-highlight');
+            setTimeout(() => {
+                idInput?.classList.remove('auth-field-highlight');
+                pwdInput?.classList.remove('auth-field-highlight');
+            }, 800);
+            if (loginForm?.requestSubmit) {
+                loginForm.requestSubmit();
+            } else {
+                loginForm?.dispatchEvent(new Event('submit'));
+            }
         });
 
         btnQuickGanesh?.addEventListener('click', () => {
-            const idInput = document.getElementById('auth-login-id');
             if (idInput) idInput.value = 'usr_ganesh';
             if (pwdInput) pwdInput.value = DEFAULT_USER_PW;
-            loginForm?.requestSubmit ? loginForm.requestSubmit() : loginForm?.dispatchEvent(new Event('submit'));
+            idInput?.classList.add('auth-field-highlight');
+            pwdInput?.classList.add('auth-field-highlight');
+            setTimeout(() => {
+                idInput?.classList.remove('auth-field-highlight');
+                pwdInput?.classList.remove('auth-field-highlight');
+            }, 800);
+            if (loginForm?.requestSubmit) {
+                loginForm.requestSubmit();
+            } else {
+                loginForm?.dispatchEvent(new Event('submit'));
+            }
         });
 
         // Login Submission
         loginForm?.addEventListener('submit', (e) => {
             e.preventDefault();
-            const idVal = (document.getElementById('auth-login-id')?.value || '').trim();
+            const idVal = (idInput?.value || '').trim();
             const pwdVal = (pwdInput?.value || '').trim();
+            const rememberMe = document.getElementById('auth-remember-me')?.checked !== false;
             const errEl = document.getElementById('auth-login-error');
 
             if (!idVal || !pwdVal) {
@@ -809,12 +913,13 @@
                 return;
             }
 
-            // Find matching user
+            // Find matching user (by ID, username, or known aliases)
             const matched = usersList.find(u => {
                 const matchId = (u.id || '').toLowerCase() === idVal.toLowerCase();
                 const matchName = (u.name || '').toLowerCase() === idVal.toLowerCase();
-                const matchAlias = (u.id === 'usr_ganesh' && idVal.toLowerCase() === 'ganesh');
-                return matchId || matchName || matchAlias;
+                const matchAlias = (u.id === 'usr_ganesh' && (idVal.toLowerCase() === 'ganesh' || idVal.toLowerCase() === 'usr_ganesh'));
+                const matchAdmin = (u.id === MASTER_ADMIN_ID && (idVal === MASTER_ADMIN_ID || idVal.toLowerCase() === 'admin' || idVal.toLowerCase() === 'master admin'));
+                return matchId || matchName || matchAlias || matchAdmin;
             });
 
             if (!matched) {
@@ -825,15 +930,21 @@
                 return;
             }
 
-            // Verify Password
-            const isCorrect = (matched.password && matched.password === pwdVal) ||
-                              (!matched.password && pwdVal === DEFAULT_USER_PW) ||
-                              (matched.pin && matched.pin === pwdVal);
+            // Strict Password Verification
+            const expectedPw = matched.password || (matched.id === 'usr_ganesh' ? DEFAULT_USER_PW : (matched.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : DEFAULT_USER_PW));
+            const isCorrect = (pwdVal === expectedPw) || (matched.pin && pwdVal === matched.pin);
 
             if (!isCorrect) {
                 if (errEl) {
-                    errEl.textContent = 'Incorrect password. Please try again.';
+                    errEl.textContent = (matched.id === 'usr_ganesh')
+                        ? 'Incorrect password! Ganesh password is set to 1234.'
+                        : 'Incorrect password. Please try again.';
                     errEl.classList.remove('hidden');
+                }
+                if (pwdInput) {
+                    pwdInput.classList.add('auth-field-highlight');
+                    setTimeout(() => pwdInput.classList.remove('auth-field-highlight'), 800);
+                    pwdInput.focus();
                 }
                 return;
             }
@@ -841,6 +952,14 @@
             // Successful Login
             if (errEl) errEl.classList.add('hidden');
             localStorage.setItem(LOGGED_OUT_KEY, 'false');
+
+            if (rememberMe) {
+                localStorage.setItem(AUTH_SESSION_KEY, matched.id);
+                sessionStorage.removeItem(AUTH_SESSION_KEY);
+            } else {
+                sessionStorage.setItem(AUTH_SESSION_KEY, matched.id);
+                localStorage.removeItem(AUTH_SESSION_KEY);
+            }
 
             currentUser = matched;
             localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
@@ -857,7 +976,7 @@
                 switchTab('admin');
                 renderAdminPortal();
             } else {
-                switchTab('entry');
+                switchTab('charts');
             }
 
             showToast(`Welcome back, ${currentUser.name}! Journal unlocked.`, 'success');
@@ -920,6 +1039,7 @@
 
             // Log in as new user immediately
             localStorage.setItem(LOGGED_OUT_KEY, 'false');
+            localStorage.setItem(AUTH_SESSION_KEY, newUser.id);
             currentUser = newUser;
             localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
 
@@ -930,6 +1050,7 @@
             checkAdminPrivileges();
             renderEntryAccessBanner();
             renderAll();
+            switchTab('charts');
 
             showToast(`Registration complete! Welcome, ${newUser.name}.`, 'success');
         });
@@ -1144,6 +1265,7 @@
     }
 
     function loadState() {
+        if (!currentUser) return;
         try {
             const userKey = getUserStorageKey(currentUser.id);
             let raw = localStorage.getItem(userKey);
@@ -1162,10 +1284,11 @@
                 state.customSetups = parsed.customSetups && parsed.customSetups.length ? parsed.customSetups : [...DEFAULT_SETUPS];
                 state.customMistakes = parsed.customMistakes && parsed.customMistakes.length ? parsed.customMistakes : [...DEFAULT_MISTAKES];
                 state.marketShwas = parsed.marketShwas || getDefaultMarketShwas();
+                state.diaryNotes = Array.isArray(parsed.diaryNotes) ? parsed.diaryNotes : [];
                 state.lastModified = parsed.lastModified || Date.now();
 
                 if (['cyberpunk', 'sapphire', 'emerald', 'sunset', 'amethyst', 'obsidian'].includes(state.settings.theme)) {
-                    state.settings.theme = 'slate-calm';
+                    state.settings.theme = 'light-white';
                 }
             } else {
                 state.trades = [];
@@ -1173,6 +1296,7 @@
                     { id: 'cap_' + Date.now(), date: new Date().toISOString().split('T')[0], desc: `${currentUser.name} Starting Capital`, amount: 500000 }
                 ];
                 state.marketShwas = getDefaultMarketShwas();
+                state.diaryNotes = [];
                 state.lastModified = Date.now();
                 if (currentUser.id === 'usr_ganesh') {
                     loadDemoData(true);
@@ -1282,7 +1406,7 @@
 
     function initPresenceTracking(db) {
         try {
-            if (!db || !window.firebase) return;
+            if (!currentUser || !db || !window.firebase) return;
             const deviceId = getDeviceId();
             const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
             const deviceLabel = isMobile ? '📱 Mobile' : '💻 Desktop';
@@ -1298,8 +1422,9 @@
             }
 
             presenceConnectedRef = db.ref('.info/connected');
-            myPresenceRef = db.ref(`presence/${currentUser.id}/${deviceId}`);
-            allPresenceRef = db.ref(`presence/${currentUser.id}`);
+            const uid = currentUser ? currentUser.id : 'usr_ganesh';
+            myPresenceRef = db.ref(`presence/${uid}/${deviceId}`);
+            allPresenceRef = db.ref(`presence/${uid}`);
 
             presenceConnectedRef.on('value', (snap) => {
                 if (snap.val() === true) {
@@ -1428,11 +1553,12 @@
             const rootDomain = `${urlObj.protocol}//${urlObj.host}`;
             
             // Partition database by active trader user ID
+            const activeUid = currentUser ? currentUser.id : 'usr_ganesh';
             let pathName = urlObj.pathname.replace(/^\/+/, '').replace(/\.json$/i, '');
             if (!pathName || pathName === 'journal_data') {
-                pathName = `users/${currentUser.id}/journal_data`;
+                pathName = `users/${activeUid}/journal_data`;
             } else if (!pathName.startsWith('users/')) {
-                pathName = `users/${currentUser.id}/${pathName}`;
+                pathName = `users/${activeUid}/${pathName}`;
             }
 
             const restUrl = `${rootDomain}/${pathName}.json`;
@@ -1457,6 +1583,7 @@
     }
 
     function initRealtimeCloudSync() {
+        if (!currentUser) return;
         loadCloudConfig();
         if (cloudPollInterval) {
             clearInterval(cloudPollInterval);
@@ -1567,6 +1694,7 @@
     }
 
     async function pullFromRestUrl(restUrl, isManual = false) {
+        if (!currentUser) return false;
         try {
             const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
             const res = await fetch(endpoint.restUrl);
@@ -1624,8 +1752,8 @@
     }
 
     async function pushStateToCloud(isManual = false) {
-        if (!cloudConfig.syncUrl) {
-            if (isManual) showToast('Please paste a Cloud Database URL first.', 'warning');
+        if (!currentUser || !cloudConfig.syncUrl) {
+            if (isManual && !cloudConfig.syncUrl) showToast('Please paste a Cloud Database URL first.', 'warning');
             return false;
         }
 
@@ -1879,6 +2007,7 @@
     }
 
     function saveState(triggerCloud = true) {
+        if (!currentUser) return;
         try {
             state.lastModified = Date.now();
             const payload = {
@@ -1888,6 +2017,7 @@
                 customSetups: state.customSetups,
                 customMistakes: state.customMistakes,
                 marketShwas: state.marketShwas,
+                diaryNotes: state.diaryNotes || [],
                 lastModified: state.lastModified
             };
             const userKey = getUserStorageKey(currentUser.id);
@@ -1923,10 +2053,10 @@
         if (modeIcon && modeText) {
             if (isLight) {
                 modeIcon.textContent = '🌙';
-                modeText.textContent = 'Dark Mode';
+                modeText.textContent = 'Dark';
             } else {
                 modeIcon.textContent = '☀️';
-                modeText.textContent = 'Light Mode';
+                modeText.textContent = 'Light';
             }
         }
 
@@ -1993,7 +2123,7 @@
 
         const themeDropdown = document.getElementById('theme-select-dropdown');
         if (themeDropdown) {
-            themeDropdown.value = state.settings.theme || 'slate-calm';
+            themeDropdown.value = state.settings.theme || 'light-white';
             themeDropdown.addEventListener('change', (e) => {
                 applyTheme(e.target.value);
             });
@@ -2014,7 +2144,7 @@
             });
         }
 
-        applyTheme(state.settings.theme || 'slate-calm', false);
+        applyTheme(state.settings.theme || 'light-white', false);
         applyFontSize(state.settings.fontSize || 'comfortable', false);
     }
 
@@ -2075,11 +2205,15 @@
         // Active remaining quantity
         const currentActiveQty = Math.max(0, totalBoughtQty - totalTrimmedQty);
         const remainingCost = weightedAvgPrice * currentActiveQty;
+        const appliedCharges = (!trade.excludeCharges && Number(trade.charges) > 0) ? Number(trade.charges) : 0;
+        const bookedPct = totalBoughtQty > 0 ? (totalTrimmedQty / totalBoughtQty) * 100 : 0;
+        const openPct = totalBoughtQty > 0 ? (currentActiveQty / totalBoughtQty) * 100 : 0;
 
         if (trade.status === 'OPEN') {
             const cmp = Number(trade.cmp || weightedAvgPrice);
             const runningProfitRemaining = isLong ? (cmp - weightedAvgPrice) * currentActiveQty : (weightedAvgPrice - cmp) * currentActiveQty;
-            const totalRunningProfit = partialProfit + runningProfitRemaining;
+            const unrealizedRemainingProfit = runningProfitRemaining - appliedCharges;
+            const totalRunningProfit = partialProfit + unrealizedRemainingProfit;
             const runningPct = totalBuyCost > 0 ? (totalRunningProfit / totalBuyCost) * 100 : 0;
             const currentR = initialRiskAmount > 0 ? (totalRunningProfit / initialRiskAmount) : 0;
 
@@ -2100,6 +2234,8 @@
                 weightedAvgPrice,
                 currentQty: currentActiveQty,
                 remainingCost,
+                runningProfitRemaining,
+                unrealizedRemainingProfit,
                 totalRunningProfit,
                 runningPct,
                 currentR,
@@ -2108,14 +2244,18 @@
                 slPct,
                 initialRiskAmount,
                 partialProfit,
-                totalTrimmedQty
+                totalTrimmedQty,
+                totalCharges: Number(trade.charges) || 0,
+                bookedPct,
+                openPct
             };
         } else {
             const exitPrice = Number(trade.exitPrice) || 0;
             const exitQty = currentActiveQty;
             const exitValue = exitPrice * exitQty;
             const finalExitProfit = isLong ? (exitPrice - weightedAvgPrice) * exitQty : (weightedAvgPrice - exitPrice) * exitQty;
-            const netRealizedProfit = partialProfit + finalExitProfit;
+            const grossRealizedProfit = partialProfit + finalExitProfit;
+            const netRealizedProfit = grossRealizedProfit - appliedCharges;
             const totalSellAmount = totalTrimSaleValue + exitValue;
             const realizedPct = totalBuyCost > 0 ? (netRealizedProfit / totalBuyCost) * 100 : 0;
             const finalR = initialRiskAmount > 0 ? (netRealizedProfit / initialRiskAmount) : 0;
@@ -2134,47 +2274,83 @@
                 currentQty: 0,
                 totalCost: totalBuyCost,
                 totalSellAmount,
+                grossRealizedProfit,
                 netRealizedProfit,
+                totalCharges: Number(trade.charges) || 0,
                 realizedPct,
                 finalR,
                 daysHeld,
                 slPct,
                 initialRiskAmount,
-                partialProfit
+                partialProfit,
+                bookedPct: 100,
+                openPct: 0
             };
         }
     }
 
     function calculatePortfolioSummary() {
-        const startCapital = getStartingCapital();
+        let totalAddedFund = 0;
+        let totalWithdrawnFund = 0;
+        (state.capitalLedger || []).forEach(entry => {
+            const amt = Number(entry.amount) || 0;
+            if (amt >= 0) totalAddedFund += amt;
+            else totalWithdrawnFund += Math.abs(amt);
+        });
+        const startCapital = totalAddedFund - totalWithdrawnFund;
+
         let totalRealized = 0;
         let totalUnrealized = 0;
         let totalInvested = 0;
         let totalOpenRisk = 0;
+        let grossProfit = 0;
+        let grossLoss = 0;
+        let winTradesCount = 0;
+        let lossTradesCount = 0;
 
         state.trades.forEach(trade => {
             const metrics = calculateTradeMetrics(trade);
             if (trade.status === 'OPEN') {
                 totalInvested += metrics.remainingCost;
-                totalUnrealized += metrics.totalRunningProfit;
+                const openUnrealized = metrics.unrealizedRemainingProfit !== undefined ? metrics.unrealizedRemainingProfit : metrics.totalRunningProfit;
+                totalUnrealized += openUnrealized;
                 totalOpenRisk += metrics.openRiskAmount;
-                totalRealized += metrics.partialProfit;
+                const partP = metrics.partialProfit || 0;
+                totalRealized += partP;
+                if (partP > 0) grossProfit += partP;
+                else if (partP < 0) grossLoss += Math.abs(partP);
             } else {
-                totalRealized += metrics.netRealizedProfit;
+                const net = metrics.netRealizedProfit || 0;
+                totalRealized += net;
+                if (net >= 0) {
+                    grossProfit += net;
+                    winTradesCount++;
+                } else {
+                    grossLoss += Math.abs(net);
+                    lossTradesCount++;
+                }
             }
         });
 
-        const totalPortfolioValue = startCapital + totalRealized + totalUnrealized;
+        const netTotalPnL = totalRealized + totalUnrealized;
+        const totalPortfolioValue = startCapital + netTotalPnL;
         const availableCash = startCapital + totalRealized - totalInvested;
-        const returnPct = startCapital > 0 ? ((totalRealized + totalUnrealized) / startCapital) * 100 : 0;
+        const returnPct = startCapital > 0 ? (netTotalPnL / startCapital) * 100 : 0;
         const portfolioRiskPct = totalPortfolioValue > 0 ? (totalOpenRisk / totalPortfolioValue) * 100 : 0;
 
         return {
+            totalAddedFund,
+            totalWithdrawnFund,
             startCapital,
             totalInvested,
             availableCash,
+            grossProfit,
+            grossLoss,
+            winTradesCount,
+            lossTradesCount,
             totalRealized,
             totalUnrealized,
+            netTotalPnL,
             totalPortfolioValue,
             returnPct,
             totalOpenRisk,
@@ -2320,6 +2496,43 @@
             elReturn.className = `summary-sub mono ${summary.returnPct >= 0 ? 'text-win' : 'text-loss'}`;
         }
 
+        // My Fund & P&L Wallet (Dashboard Top)
+        const fwAdded = document.getElementById('fw-added');
+        const fwWithdrawn = document.getElementById('fw-withdrawn');
+        const fwProfit = document.getElementById('fw-profit');
+        const fwWinCnt = document.getElementById('fw-win-count');
+        const fwLoss = document.getElementById('fw-loss');
+        const fwLossCnt = document.getElementById('fw-loss-count');
+        const fwNetPnl = document.getElementById('fw-net-pnl');
+        const fwUnrSub = document.getElementById('fw-unrealized-sub');
+        const fwTotalFund = document.getElementById('fw-total-fund');
+        const fwReturnPct = document.getElementById('fw-return-pct');
+        const fwCash = document.getElementById('fw-cash');
+        const fwInvested = document.getElementById('fw-invested');
+
+        if (fwAdded) fwAdded.textContent = formatCurrency(summary.totalAddedFund);
+        if (fwWithdrawn) fwWithdrawn.textContent = summary.totalWithdrawnFund > 0 ? `Withdrawn: ${formatCurrency(summary.totalWithdrawnFund)}` : `Net Fund: ${formatCurrency(summary.startCapital)}`;
+        if (fwProfit) fwProfit.textContent = `+${formatCurrency(summary.grossProfit)}`;
+        if (fwWinCnt) fwWinCnt.textContent = `${summary.winTradesCount} winning trade${summary.winTradesCount === 1 ? '' : 's'}`;
+        if (fwLoss) fwLoss.textContent = `-${formatCurrency(summary.grossLoss)}`;
+        if (fwLossCnt) fwLossCnt.textContent = `${summary.lossTradesCount} losing trade${summary.lossTradesCount === 1 ? '' : 's'}`;
+        if (fwNetPnl) {
+            const sign = summary.netTotalPnL > 0 ? '+' : '';
+            fwNetPnl.textContent = `${sign}${formatCurrency(summary.netTotalPnL)}`;
+            fwNetPnl.className = `cj-fw-val mono ${summary.netTotalPnL >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+        if (fwUnrSub) fwUnrSub.textContent = `Realised: ${formatCurrency(summary.totalRealized)} | Open: ${formatCurrency(summary.totalUnrealized)}`;
+        if (fwTotalFund) fwTotalFund.textContent = formatCurrency(summary.totalPortfolioValue);
+        if (fwReturnPct) {
+            fwReturnPct.textContent = `${formatPercent(summary.returnPct)} return`;
+            fwReturnPct.className = `cj-fw-sub mono ${summary.returnPct >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+        if (fwCash) {
+            fwCash.textContent = formatCurrency(summary.availableCash);
+            fwCash.className = `cj-fw-val mono ${summary.availableCash < 0 ? 'text-loss' : ''}`;
+        }
+        if (fwInvested) fwInvested.textContent = `In Open Trades: ${formatCurrency(summary.totalInvested)}`;
+
         const openTrades = state.trades.filter(t => t.status === 'OPEN');
         if (elOpenCount) elOpenCount.textContent = openTrades.length;
 
@@ -2420,19 +2633,73 @@
                     </div>
 
                     <div class="mob-card-actions">
-                        <button type="button" class="mob-action-btn btn-edit-trade" data-id="${t.id}" title="Edit Trade Parameters">✏️ Edit</button>
+                        <button type="button" class="mob-action-btn btn-edit-trade" data-id="${t.id}" title="Edit or Delete Trade">✏️ Edit</button>
+                        <button type="button" class="mob-action-btn btn-shift-sl" data-id="${t.id}" title="Trail / Shift Stoploss (New SL)">🛡️ New SL</button>
                         <button type="button" class="mob-action-btn btn-scale-in" data-id="${t.id}" title="Scale In / Add shares">+ Add</button>
-                        <button type="button" class="mob-action-btn btn-partial-exit" data-id="${t.id}" title="Take Partial Profit">Trim</button>
-                        <button type="button" class="mob-action-btn btn-close-trade" data-id="${t.id}" style="background:var(--accent-primary); color:#fff; border-color:transparent;" title="Close Position">🏁 Close</button>
+                        <button type="button" class="mob-action-btn btn-partial-exit" data-id="${t.id}" title="Partial Booking / Scale Out">✂️ Book</button>
+                        <button type="button" class="mob-action-btn btn-close-trade" data-id="${t.id}" style="background:var(--accent-primary); color:#fff; border-color:transparent;" title="Book Exit / Close Position">🏁 Exit</button>
                         <button type="button" class="mob-action-btn btn-trade-details" data-id="${t.id}" title="View Details / Dossier">👁️</button>
-                        <button type="button" class="mob-action-btn btn-delete-trade btn-danger-action" data-id="${t.id}" title="Delete Trade">🗑️</button>
                     </div>
                 </div>
             `;
         }).join('');
     }
 
+    function renderPositionsHeader() {
+        const summary = calculatePortfolioSummary();
+        const openTrades = state.trades.filter(t => t.status === 'OPEN');
+        const closedTrades = state.trades
+            .filter(t => t.status === 'CLOSED')
+            .sort((a, b) => new Date(b.exitDate || b.entryDate) - new Date(a.exitDate || a.entryDate));
+
+        let openRiskR = 0;
+        let unrealisedR = 0;
+        openTrades.forEach(t => {
+            const m = calculateTradeMetrics(t);
+            const rBase = m.initialRiskAmount || 0;
+            if (rBase > 0) {
+                openRiskR -= (m.openRiskAmount / rBase);
+                unrealisedR += (m.totalRunningProfit / rBase);
+            }
+        });
+
+        const calcGroupStats = (list) => {
+            let profit = 0, rSum = 0;
+            list.forEach(t => {
+                const m = calculateTradeMetrics(t);
+                profit += m.netRealizedProfit;
+                rSum += m.finalR;
+            });
+            return { profit, rSum };
+        };
+
+        const last10 = calcGroupStats(closedTrades.slice(0, 10));
+        const currYear = String(new Date().getFullYear());
+        const thisYear = calcGroupStats(closedTrades.filter(t => (t.exitDate || t.entryDate || '').startsWith(currYear)));
+        const allTime = calcGroupStats(closedTrades);
+
+        const setMetric = (id, profit, rVal, forceColor = false) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const pText = formatCurrency(profit);
+            const rText = rVal !== null ? ` (${rVal >= 0 && rVal !== 0 ? '+' : ''}${rVal.toFixed(1)}R)` : '';
+            el.textContent = pText + rText;
+            if (forceColor) {
+                el.className = `cj-kpi-val mono ${profit > 0 ? 'text-win' : (profit < 0 ? 'text-loss' : '')}`;
+            }
+        };
+
+        const elExp = document.getElementById('pos-exposure');
+        if (elExp) elExp.textContent = formatCurrency(summary.totalInvested);
+        setMetric('pos-open-risk', -summary.totalOpenRisk, openRiskR, false);
+        setMetric('pos-unrealised', summary.totalUnrealized, unrealisedR, true);
+        setMetric('pos-realised-10', last10.profit, last10.rSum, true);
+        setMetric('pos-realised-year', thisYear.profit, thisYear.rSum, true);
+        setMetric('pos-realised-all', allTime.profit, allTime.rSum, true);
+    }
+
     function renderOpenTrades() {
+        renderPositionsHeader();
         const tbody = document.getElementById('open-trades-tbody');
         const emptyState = document.getElementById('open-empty');
         const tableWrapper = document.getElementById('open-table-wrapper');
@@ -2534,12 +2801,12 @@
                     <td class="num">${m.daysHeld}d</td>
                     <td class="action-col">
                         <div class="table-actions">
-                            <button class="btn-tbl-action btn-secondary btn-edit-trade" data-id="${t.id}" title="Edit Trade Parameters">✏️ Edit</button>
+                            <button class="btn-tbl-action btn-secondary btn-edit-trade" data-id="${t.id}" title="Edit or Delete Trade">✏️ Edit</button>
+                            <button class="btn-tbl-action btn-secondary btn-shift-sl" data-id="${t.id}" title="Trail / Shift Stoploss (New SL)">🛡️ New SL</button>
                             <button class="btn-tbl-action btn-secondary btn-scale-in" data-id="${t.id}" title="Scale In / Add shares / Pyramid">+ Add</button>
-                            <button class="btn-tbl-action btn-secondary btn-partial-exit" data-id="${t.id}" title="Take Partial Profit / Scale out">Trim</button>
-                            <button class="btn-tbl-action btn-primary btn-close-trade" data-id="${t.id}" title="Close Position">Close</button>
+                            <button class="btn-tbl-action btn-secondary btn-partial-exit" data-id="${t.id}" title="Partial Booking / Trim">✂️ Book</button>
+                            <button class="btn-tbl-action btn-primary btn-close-trade" data-id="${t.id}" title="Book Exit / Close Position">Exit</button>
                             <button class="btn-tbl-icon btn-trade-details" data-id="${t.id}" title="View Details / Dossier">👁️</button>
-                            <button class="btn-tbl-icon btn-delete-trade" data-id="${t.id}" title="Delete Trade">🗑️</button>
                         </div>
                     </td>
                 </tr>
@@ -2675,42 +2942,49 @@
             input.addEventListener('change', handleSlChange);
         });
 
-        document.querySelectorAll('.btn-edit-trade').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-edit-trade').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openEditTradeModal(id);
             });
         });
 
-        document.querySelectorAll('.btn-scale-in').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-shift-sl').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.currentTarget.getAttribute('data-id');
+                openShiftSlModal(id);
+            });
+        });
+
+        document.querySelectorAll('#content-open .btn-scale-in').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openScaleInModal(id);
             });
         });
 
-        document.querySelectorAll('.btn-partial-exit').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-partial-exit').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openPartialExitModal(id);
             });
         });
 
-        document.querySelectorAll('.btn-close-trade').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-close-trade').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openCloseModal(id);
             });
         });
 
-        document.querySelectorAll('.btn-trade-details').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-trade-details').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openTradeDetailsModal(id);
             });
         });
 
-        document.querySelectorAll('.btn-delete-trade').forEach(btn => {
+        document.querySelectorAll('#content-open .btn-delete-trade').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 if (confirm('Are you sure you want to delete this open trade?')) {
@@ -3012,96 +3286,75 @@
     // ─────────────────────────────────────────────────────────────
     // 8. RENDER CLOSED TRADES, MOBILE CARDS & ANALYTICS
     // ─────────────────────────────────────────────────────────────
-    function renderClosedTradeCards(closedTrades) {
+    let tradesSortAsc = false;
+
+    function renderClosedTradeCards(tradesList) {
         const container = document.getElementById('closed-trades-cards');
         if (!container) return;
 
-        if (closedTrades.length === 0) {
+        if (tradesList.length === 0) {
             container.innerHTML = '';
             return;
         }
 
-        container.innerHTML = closedTrades.map(t => {
+        container.innerHTML = tradesList.map(t => {
             const m = calculateTradeMetrics(t);
+            const isOpen = t.status === 'OPEN';
             const isLong = t.direction !== 'SHORT';
-            const dirBadge = isLong
-                ? '<span class="tag-badge tag-badge-direction direction-long" style="font-size:0.7rem; padding:1px 6px;">LONG</span>'
-                : '<span class="tag-badge tag-badge-direction direction-short" style="font-size:0.7rem; padding:1px 6px;">SHORT</span>';
+            const dirLabel = isLong ? 'Long' : 'Short';
             const setupStyle = getSetupColorStyle(t.setup);
-            const profitClass = m.netRealizedProfit >= 0 ? 'pnl-win' : 'pnl-loss';
-            const sign = m.netRealizedProfit >= 0 ? '+' : '';
-
-            let stars = '';
-            if (t.rating) {
-                stars = `<span style="color:#fbbf24; font-size:0.8rem; margin-left:4px;">${'★'.repeat(t.rating)}${'☆'.repeat(5 - t.rating)}</span>`;
-            }
-
-            let mistakeBadges = '';
-            if (Array.isArray(t.mistakes) && t.mistakes.length) {
-                t.mistakes.forEach(mis => {
-                    if (mis !== 'None' && mis !== 'None (Clean Execution)') {
-                        mistakeBadges += `<span class="tag-badge tag-badge-mistake" style="font-size:0.68rem;">${escapeHtml(mis)}</span>`;
-                    }
-                });
-            }
+            const netVal = isOpen ? m.totalRunningProfit : m.netRealizedProfit;
+            const pctVal = isOpen ? m.runningPct : m.realizedPct;
+            const rVal = isOpen ? m.currentR : m.finalR;
+            const profitClass = netVal >= 0 ? 'pnl-win' : 'pnl-loss';
+            const sign = netVal >= 0 ? '+' : '';
 
             return `
                 <div class="mobile-trade-card" data-id="${t.id}">
                     <div class="mob-card-header">
                         <div class="mob-card-ticker-group">
                             <span class="mob-card-ticker">${escapeHtml(t.ticker)}</span>
-                            ${dirBadge}
-                            ${stars}
+                            <span class="badge" style="background:var(--bg-elevated); color:var(--text-sub); font-size:0.68rem;">NSE · ${dirLabel}</span>
+                            ${isOpen ? '<span class="tag-badge direction-long" style="font-size:0.65rem;">OPEN</span>' : ''}
                         </div>
-                        <span class="setup-pill" style="${setupStyle} font-size:0.72rem; padding:2px 8px;">${escapeHtml(t.setup || '—')}</span>
+                        <span class="setup-pill" style="${setupStyle} font-size:0.72rem; padding:2px 8px;">${escapeHtml(t.setup || 'Daily')}</span>
                     </div>
 
                     <div class="mob-card-grid">
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">Entry Date</span>
+                            <span class="mob-grid-label">Date</span>
                             <span class="mob-grid-value">${t.entryDate || '—'}</span>
                         </div>
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">Entry Price</span>
+                            <span class="mob-grid-label">Entry</span>
                             <span class="mob-grid-value mono">₹${formatNumber(m.weightedAvgPrice)}</span>
                         </div>
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">Shares</span>
+                            <span class="mob-grid-label">SL</span>
+                            <span class="mob-grid-value mono">₹${formatNumber(t.stoploss || t.initialStoploss)}</span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Qty</span>
                             <span class="mob-grid-value mono">${m.totalBoughtQty || t.qty}</span>
                         </div>
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">Exit Date</span>
-                            <span class="mob-grid-value">${t.exitDate || '—'}</span>
-                        </div>
-                        <div class="mob-grid-item">
-                            <span class="mob-grid-label">Exit Price</span>
-                            <span class="mob-grid-value mono">₹${formatNumber(t.exitPrice)}</span>
+                            <span class="mob-grid-label">${isOpen ? 'CMP' : 'Exit'}</span>
+                            <span class="mob-grid-value mono">₹${formatNumber(isOpen ? (t.cmp || m.weightedAvgPrice) : t.exitPrice)}</span>
                         </div>
                         <div class="mob-grid-item">
                             <span class="mob-grid-label">Holding</span>
-                            <span class="mob-grid-value mono">${m.daysHeld} days</span>
+                            <span class="mob-grid-value mono">${m.daysHeld}d</span>
                         </div>
                     </div>
 
                     <div class="mob-card-pnl-strip ${profitClass}">
-                        <span>Realized: ${sign}${formatCurrency(m.netRealizedProfit)}</span>
-                        <span>${sign}${formatPercent(m.realizedPct)} | ${formatR(m.finalR)}</span>
+                        <span>${isOpen ? 'Unrealised' : 'Net Profit'}: ${sign}${formatCurrency(netVal)}</span>
+                        <span>${sign}${formatPercent(pctVal)} | ${formatR(rVal)}</span>
                     </div>
 
-                    ${t.exitReason ? `
-                        <div style="font-size:0.75rem; color:var(--text-sub); display:flex; align-items:center; gap:6px;">
-                            <span>Exit Trigger:</span> <strong style="color:var(--text-main);">${escapeHtml(t.exitReason)}</strong>
-                        </div>
-                    ` : ''}
-
-                    ${mistakeBadges ? `
-                        <div style="display:flex; flex-wrap:wrap; gap:4px;">${mistakeBadges}</div>
-                    ` : ''}
-
                     <div class="mob-card-actions">
-                        <button type="button" class="mob-action-btn btn-edit-closed-trade" data-id="${t.id}" title="Edit Closed Trade Details">✏️ Edit</button>
-                        <button type="button" class="mob-action-btn btn-trade-details" data-id="${t.id}" title="View Trade Review & Charts">👁️ Dossier</button>
-                        <button type="button" class="mob-action-btn btn-delete-trade btn-danger-action" data-id="${t.id}" title="Delete Trade Record">🗑️</button>
+                        <button type="button" class="mob-action-btn ${isOpen ? 'btn-edit-trade' : 'btn-edit-closed-trade'}" data-id="${t.id}">✏️ Edit</button>
+                        <button type="button" class="mob-action-btn btn-trade-details" data-id="${t.id}">👁️ Details</button>
                     </div>
                 </div>
             `;
@@ -3114,7 +3367,10 @@
         const cardsContainer = document.getElementById('closed-trades-cards');
         if (!tbody) return;
 
-        let closed = state.trades.filter(t => t.status === 'CLOSED');
+        const statusFilter = document.getElementById('trades-status-filter')?.value || 'all';
+        let trades = statusFilter === 'closed'
+            ? state.trades.filter(t => t.status === 'CLOSED')
+            : (statusFilter === 'open' ? state.trades.filter(t => t.status === 'OPEN') : [...state.trades]);
 
         const filterFrom = document.getElementById('filter-date-from')?.value;
         const filterTo = document.getElementById('filter-date-to')?.value;
@@ -3123,21 +3379,34 @@
         const filterMistake = document.getElementById('filter-mistake')?.value || 'all';
         const filterSetup = document.getElementById('filter-setup')?.value || 'all';
 
-        if (filterFrom) closed = closed.filter(t => (t.exitDate || t.entryDate) >= filterFrom);
-        if (filterTo) closed = closed.filter(t => (t.exitDate || t.entryDate) <= filterTo);
-        if (filterStock) closed = closed.filter(t => t.ticker && t.ticker.toUpperCase().includes(filterStock));
-        if (filterSetup && filterSetup !== 'all') closed = closed.filter(t => t.setup === filterSetup);
-        if (filterOutcome === 'win') closed = closed.filter(t => calculateTradeMetrics(t).netRealizedProfit > 0);
-        if (filterOutcome === 'loss') closed = closed.filter(t => calculateTradeMetrics(t).netRealizedProfit <= 0);
+        if (filterFrom) trades = trades.filter(t => (t.exitDate || t.entryDate) >= filterFrom);
+        if (filterTo) trades = trades.filter(t => (t.exitDate || t.entryDate) <= filterTo);
+        if (filterStock) trades = trades.filter(t => (t.ticker && t.ticker.toUpperCase().includes(filterStock)) || (t.setup && t.setup.toUpperCase().includes(filterStock)));
+        if (filterSetup && filterSetup !== 'all') trades = trades.filter(t => t.setup === filterSetup);
+        if (filterOutcome === 'win') trades = trades.filter(t => {
+            const m = calculateTradeMetrics(t);
+            return (t.status === 'OPEN' ? m.totalRunningProfit : m.netRealizedProfit) > 0;
+        });
+        if (filterOutcome === 'loss') trades = trades.filter(t => {
+            const m = calculateTradeMetrics(t);
+            return (t.status === 'OPEN' ? m.totalRunningProfit : m.netRealizedProfit) <= 0;
+        });
         if (filterMistake && filterMistake !== 'all') {
-            closed = closed.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(filterMistake));
+            trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(filterMistake));
         }
 
-        closed.sort((a, b) => new Date(b.exitDate || b.entryDate) - new Date(a.exitDate || a.entryDate));
+        trades.sort((a, b) => {
+            const da = new Date(a.entryDate || a.exitDate || 0);
+            const db = new Date(b.entryDate || b.exitDate || 0);
+            return tradesSortAsc ? (da - db) : (db - da);
+        });
 
-        renderClosedStats(closed);
+        const closedForStats = trades.filter(t => t.status === 'CLOSED');
+        renderClosedStats(closedForStats);
+        const statTotalEl = document.getElementById('stat-total');
+        if (statTotalEl) statTotalEl.textContent = trades.length;
 
-        if (closed.length === 0) {
+        if (trades.length === 0) {
             tbody.innerHTML = '';
             if (cardsContainer) cardsContainer.innerHTML = '';
             if (emptyState) emptyState.classList.remove('hidden');
@@ -3147,63 +3416,46 @@
 
         if (emptyState) emptyState.classList.add('hidden');
 
-        let totalAmount = 0;
-        let totalSellAmt = 0;
+        let totalQty = 0;
         let totalGL = 0;
         let rowsHtml = '';
 
-        closed.forEach(t => {
+        trades.forEach((t, idx) => {
             const m = calculateTradeMetrics(t);
-            totalAmount += m.totalCost;
-            totalSellAmt += m.totalSellAmount;
-            totalGL += m.netRealizedProfit;
+            const isOpen = t.status === 'OPEN';
+            const netVal = isOpen ? m.totalRunningProfit : m.netRealizedProfit;
+            const qtyVal = m.totalBoughtQty || t.qty || 0;
+            const slVal = isOpen ? (t.stoploss || t.initialStoploss) : (t.initialStoploss || t.stoploss);
 
-            const isWin = m.netRealizedProfit > 0;
-            const glClass = isWin ? 'text-win' : 'text-loss';
-            const rClass = m.finalR >= 0 ? 'text-win' : 'text-loss';
-            const dirBadge = `<span class="tag-badge tag-badge-direction ${m.isLong ? 'direction-long' : 'direction-short'}">${t.direction || 'LONG'}</span>`;
-            const setupStyle = getSetupColorStyle(t.setup);
+            totalQty += qtyVal;
+            totalGL += netVal;
 
-            let mistakeBadges = '';
-            if (Array.isArray(t.mistakes) && t.mistakes.length) {
-                t.mistakes.forEach(mis => {
-                    if (mis !== 'None' && mis !== 'None (Clean Execution)') {
-                        mistakeBadges += `<span class="tag-badge tag-badge-mistake">${escapeHtml(mis)}</span>`;
-                    }
-                });
-            }
-            if (!mistakeBadges) {
-                mistakeBadges = '<span class="text-muted" style="font-size:0.8rem;">Clean</span>';
-            }
+            const isWin = netVal > 0;
+            const glClass = isWin ? 'text-win' : (netVal < 0 ? 'text-loss' : '');
+            const rowNum = tradesSortAsc ? (idx + 1) : (trades.length - idx);
+            const statusPill = isOpen
+                ? `<span class="tag-badge direction-long" style="font-size:0.7rem;">OPEN</span>`
+                : `<span class="setup-pill" style="${getSetupColorStyle(t.setup)}">${escapeHtml(t.setup || 'Closed')}</span>`;
 
             rowsHtml += `
                 <tr data-id="${t.id}">
+                    <td class="num text-muted">${rowNum}</td>
                     <td class="sticky-col">
-                        <div style="display:flex; align-items:center; gap:6px;">
-                            <strong>${escapeHtml(t.ticker)}</strong>
-                            ${dirBadge}
-                        </div>
+                        <button type="button" class="cj-symbol-link btn-trade-details" data-id="${t.id}">${escapeHtml(t.ticker)}</button>
                     </td>
+                    <td>${escapeHtml(t.exchange || 'NSE')}</td>
+                    <td>${m.isLong ? 'Long' : 'Short'}</td>
+                    <td>${escapeHtml(t.timeframe || 'Daily')}</td>
                     <td>${t.entryDate || '—'}</td>
+                    <td class="num">${qtyVal}</td>
                     <td class="num">${formatNumber(m.weightedAvgPrice)}</td>
-                    <td class="num">${m.totalBoughtQty || t.qty}</td>
-                    <td class="num">${formatNumber(m.totalCost)}</td>
-                    <td class="num">${m.slPct.toFixed(1)}%</td>
-                    <td>${t.exitDate || '—'}</td>
-                    <td class="num">${formatNumber(t.exitPrice)}</td>
-                    <td class="num">${formatNumber(m.totalSellAmount)}</td>
-                    <td class="num">${m.daysHeld}d</td>
-                    <td class="num ${glClass}"><strong>${formatNumber(m.netRealizedProfit)}</strong></td>
-                    <td class="num ${glClass}">${formatPercent(m.realizedPct)}</td>
-                    <td class="num ${rClass}"><strong>${formatR(m.finalR)}</strong></td>
-                    <td><span class="setup-pill" style="${setupStyle}">${escapeHtml(t.setup || '—')}</span></td>
-                    <td><span style="font-size:0.86rem;">${escapeHtml(t.exitReason || '—')}</span></td>
-                    <td>${mistakeBadges}</td>
+                    <td class="num">${formatNumber(slVal)}</td>
+                    <td class="num ${glClass}"><strong>${formatNumber(netVal, 0)}</strong></td>
+                    <td>${statusPill}</td>
                     <td class="action-col">
                         <div class="table-actions">
-                            <button class="btn-tbl-action btn-secondary btn-edit-closed-trade" data-id="${t.id}" title="Edit Closed Trade Details">✏️ Edit</button>
-                            <button class="btn-tbl-action btn-secondary btn-trade-details" data-id="${t.id}" title="View Trade Review & Charts">👁️ Dossier</button>
-                            <button class="btn-tbl-icon btn-delete-trade" data-id="${t.id}" title="Delete Trade Record">🗑️</button>
+                            <button class="btn-tbl-action btn-secondary ${isOpen ? 'btn-edit-trade' : 'btn-edit-closed-trade'}" data-id="${t.id}" title="Edit or Delete Trade">✏️ Edit</button>
+                            <button class="btn-tbl-icon btn-trade-details" data-id="${t.id}" title="View Dossier">👁️</button>
                         </div>
                     </td>
                 </tr>
@@ -3211,8 +3463,18 @@
         });
 
         tbody.innerHTML = rowsHtml;
-        renderClosedTradeCards(closed);
-        updateClosedTotals(totalAmount, totalSellAmt, totalGL);
+        renderClosedTradeCards(trades);
+
+        const elCtAmount = document.getElementById('ct-amount');
+        const elCtSell = document.getElementById('ct-sell');
+        const elCtGl = document.getElementById('ct-gl');
+        if (elCtAmount) elCtAmount.textContent = `${totalQty} Qty`;
+        if (elCtSell) elCtSell.textContent = `${trades.length} Trades`;
+        if (elCtGl) {
+            elCtGl.textContent = formatCurrency(totalGL);
+            elCtGl.className = `num ${totalGL >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+
         attachClosedTableListeners();
     }
 
@@ -3277,6 +3539,13 @@
     }
 
     function attachClosedTableListeners() {
+        document.querySelectorAll('#content-closed .btn-edit-trade').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.currentTarget.getAttribute('data-id');
+                openEditTradeModal(id);
+            });
+        });
+
         document.querySelectorAll('.btn-edit-closed-trade').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
@@ -3294,7 +3563,7 @@
         document.querySelectorAll('#content-closed .btn-delete-trade').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
-                if (confirm('Are you sure you want to delete this closed trade record?')) {
+                if (confirm('Are you sure you want to delete this trade record?')) {
                     deleteTrade(id);
                 }
             });
@@ -3304,11 +3573,232 @@
     // ─────────────────────────────────────────────────────────────
     // 9. CHARTS & PERFORMANCE ANALYTICS
     // ─────────────────────────────────────────────────────────────
-    function renderAnalyticsCharts() {
-        const closed = state.trades
+    let dashRange = 'all';
+
+    function getFilteredClosedForDashboard() {
+        let closed = state.trades
             .filter(t => t.status === 'CLOSED')
             .sort((a, b) => new Date(a.exitDate || a.entryDate) - new Date(b.exitDate || b.entryDate));
 
+        if (dashRange === '30d' || dashRange === '90d') {
+            const days = dashRange === '30d' ? 30 : 90;
+            const cutoff = new Date();
+            cutoff.setDate(cutoff.getDate() - days);
+            const cutStr = cutoff.toISOString().split('T')[0];
+            closed = closed.filter(t => (t.exitDate || t.entryDate) >= cutStr);
+        } else if (dashRange === 'custom') {
+            const from = document.getElementById('dash-date-from')?.value;
+            const to = document.getElementById('dash-date-to')?.value;
+            if (from) closed = closed.filter(t => (t.exitDate || t.entryDate) >= from);
+            if (to) closed = closed.filter(t => (t.exitDate || t.entryDate) <= to);
+        }
+        return closed;
+    }
+
+    function renderDashboardChampion(closedTrades) {
+        let totalPnl = 0, totalR = 0;
+        let wins = [], losses = [];
+        let peakR = 0, cumR = 0, currDdR = 0, maxDdR = 0;
+
+        closedTrades.forEach(t => {
+            const m = calculateTradeMetrics(t);
+            totalPnl += m.netRealizedProfit;
+            totalR += m.finalR;
+            cumR += m.finalR;
+            if (cumR > peakR) peakR = cumR;
+            currDdR = cumR - peakR;
+            if (currDdR < maxDdR) maxDdR = currDdR;
+
+            if (m.netRealizedProfit > 0) wins.push(m);
+            else losses.push(m);
+        });
+
+        const totalCount = closedTrades.length;
+        const winPct = totalCount > 0 ? (wins.length / totalCount) * 100 : 0;
+        const avgWin = wins.length ? wins.reduce((s, m) => s + m.netRealizedProfit, 0) / wins.length : 0;
+        const avgLoss = losses.length ? losses.reduce((s, m) => s + Math.abs(m.netRealizedProfit), 0) / losses.length : 0;
+        const avgWinR = wins.length ? wins.reduce((s, m) => s + m.finalR, 0) / wins.length : 0;
+        const avgLossR = losses.length ? losses.reduce((s, m) => s + Math.abs(m.finalR), 0) / losses.length : 0;
+        const arr = avgLossR > 0 ? (avgWinR / avgLossR) : (avgWin > 0 && avgLoss > 0 ? (avgWin / avgLoss) : avgWinR);
+
+        const avgHoldAll = totalCount > 0 ? closedTrades.reduce((s, t) => s + calculateTradeMetrics(t).daysHeld, 0) / totalCount : 0;
+        const avgHoldWin = wins.length ? wins.reduce((s, m) => s + m.daysHeld, 0) / wins.length : 0;
+        const avgHoldLoss = losses.length ? losses.reduce((s, m) => s + m.daysHeld, 0) / losses.length : 0;
+
+        const elPnl = document.getElementById('dash-pnl');
+        const elPnlR = document.getElementById('dash-pnl-r');
+        if (elPnl) {
+            elPnl.textContent = formatNumber(totalPnl, 0);
+            elPnl.className = `cj-kpi-big mono ${totalPnl >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+        if (elPnlR) {
+            elPnlR.textContent = `(${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R)`;
+            elPnlR.className = `cj-kpi-r mono ${totalPnl >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+
+        const setEl = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        const setW = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`; };
+
+        setEl('dash-win-rate', `${winPct.toFixed(2)}%`);
+        setEl('dash-win-cnt', wins.length);
+        setEl('dash-loss-cnt', losses.length);
+        setW('dash-win-bar', winPct);
+        setW('dash-loss-bar', totalCount > 0 ? 100 - winPct : 0);
+
+        setEl('dash-arr', `${arr.toFixed(1)}R`);
+        setEl('dash-avg-win', formatNumber(avgWin, 0));
+        setEl('dash-avg-loss', avgLoss > 0 ? `-${formatNumber(avgLoss, 0)}` : '0');
+        const arrSum = avgWin + avgLoss;
+        setW('dash-arr-win-bar', arrSum > 0 ? (avgWin / arrSum) * 100 : 50);
+        setW('dash-arr-loss-bar', arrSum > 0 ? (avgLoss / arrSum) * 100 : 50);
+
+        setEl('dash-holding', Math.round(avgHoldAll));
+        setEl('dash-hold-win', Math.round(avgHoldWin));
+        setEl('dash-hold-loss', Math.round(avgHoldLoss));
+        const holdSum = avgHoldWin + avgHoldLoss;
+        setW('dash-hold-win-bar', holdSum > 0 ? (avgHoldWin / holdSum) * 100 : 50);
+        setW('dash-hold-loss-bar', holdSum > 0 ? (avgHoldLoss / holdSum) * 100 : 50);
+
+        setEl('dash-dd', `${currDdR.toFixed(1)}R`);
+        setEl('dash-max-dd', `${maxDdR.toFixed(1)}R`);
+
+        renderDailyCumPnlChart(closedTrades);
+        renderRiskRewardScatterChart(closedTrades);
+    }
+
+    function renderDailyCumPnlChart(closedTrades) {
+        const canvas = document.getElementById('daily-cum-pnl-canvas');
+        if (!canvas) return;
+        if (charts.dailyCumPnl) charts.dailyCumPnl.destroy();
+
+        const dayMap = {};
+        closedTrades.forEach(t => {
+            const d = t.exitDate || t.entryDate;
+            if (!d) return;
+            const m = calculateTradeMetrics(t);
+            if (!dayMap[d]) dayMap[d] = { profit: 0, r: 0 };
+            dayMap[d].profit += m.netRealizedProfit;
+            dayMap[d].r += m.finalR;
+        });
+
+        const dates = Object.keys(dayMap).sort();
+        let cumPnl = 0, cumR = 0;
+        const points = dates.map(d => {
+            cumPnl += dayMap[d].profit;
+            cumR += dayMap[d].r;
+            return { date: d, dayProfit: dayMap[d].profit, dayR: dayMap[d].r, cumPnl, cumR };
+        });
+
+        const isLight = isLightTheme(state.settings.theme);
+        const lineColor = isLight ? '#111827' : '#38bdf8';
+        const gridColor = isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)';
+        const tickColor = isLight ? '#6b7280' : '#94a3b8';
+
+        charts.dailyCumPnl = new Chart(canvas.getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: points.map(p => p.date),
+                datasets: [{
+                    label: 'Cumulative Profit',
+                    data: points.map(p => p.cumPnl),
+                    borderColor: lineColor,
+                    borderWidth: 1.8,
+                    tension: 0.15,
+                    pointRadius: points.length > 25 ? 0 : 3,
+                    pointBackgroundColor: lineColor,
+                    fill: false
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: isLight ? '#ffffff' : '#1e293b',
+                        titleColor: isLight ? '#111827' : '#f8fafc',
+                        bodyColor: isLight ? '#111827' : '#f8fafc',
+                        borderColor: isLight ? '#e5e7eb' : '#334155',
+                        borderWidth: 1,
+                        padding: 10,
+                        callbacks: {
+                            afterBody: (items) => {
+                                const idx = items[0]?.dataIndex;
+                                if (idx === undefined || !points[idx]) return [];
+                                const p = points[idx];
+                                return [
+                                    `Day R: ${p.dayR.toFixed(2)}R`,
+                                    `Cumulative R: ${p.cumR.toFixed(2)}R`,
+                                    `Day Profit: ${formatNumber(p.dayProfit, 0)}`
+                                ];
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { grid: { display: false }, ticks: { color: tickColor, maxTicksLimit: 6 } },
+                    y: { grid: { color: gridColor }, ticks: { color: tickColor } }
+                }
+            }
+        });
+    }
+
+    function renderRiskRewardScatterChart(closedTrades) {
+        const canvas = document.getElementById('rr-scatter-canvas');
+        if (!canvas) return;
+        if (charts.rrScatter) charts.rrScatter.destroy();
+
+        const mode = document.getElementById('dash-rr-mode')?.value || 'rpt';
+        const winPoints = [];
+        const lossPoints = [];
+
+        closedTrades.forEach(t => {
+            const m = calculateTradeMetrics(t);
+            const xVal = mode === 'rmult' ? 1 : Math.round(m.initialRiskAmount || 0);
+            const yVal = mode === 'rmult' ? Number(m.finalR.toFixed(2)) : Math.round(m.netRealizedProfit);
+            const item = { x: xVal, y: yVal, r: Math.max(4, Math.min(14, Math.abs(m.finalR) * 3 + 4)), ticker: t.ticker };
+            if (m.netRealizedProfit >= 0) winPoints.push(item);
+            else lossPoints.push(item);
+        });
+
+        const isLight = isLightTheme(state.settings.theme);
+        const gridColor = isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)';
+        const tickColor = isLight ? '#6b7280' : '#94a3b8';
+
+        charts.rrScatter = new Chart(canvas.getContext('2d'), {
+            type: 'bubble',
+            data: {
+                datasets: [
+                    { label: 'Winners', data: winPoints, backgroundColor: 'rgba(22, 163, 74, 0.72)' },
+                    { label: 'Losers', data: lossPoints, backgroundColor: 'rgba(220, 38, 38, 0.72)' }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (c) => {
+                                const raw = c.raw || {};
+                                return `${raw.ticker || ''}: Risk ${raw.x} -> Reward ${raw.y}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: { title: { display: true, text: mode === 'rmult' ? 'Risk (1R)' : 'Risk Amount (₹)', color: tickColor }, grid: { color: gridColor }, ticks: { color: tickColor } },
+                    y: { title: { display: true, text: mode === 'rmult' ? 'Reward (R)' : 'Net P&L (₹)', color: tickColor }, grid: { color: gridColor }, ticks: { color: tickColor } }
+                }
+            }
+        });
+    }
+
+    function renderAnalyticsCharts() {
+        const closed = getFilteredClosedForDashboard();
+
+        renderDashboardChampion(closed);
         renderWinRateKPIs(closed);
         renderEquityCurveChart(closed);
         renderWinRateBySetupChart(closed);
@@ -5872,8 +6362,24 @@
         const entryPrice = document.getElementById('entry-buy-price');
         const entryQty = document.getElementById('entry-qty');
         const entrySL = document.getElementById('entry-stoploss');
+        const entryDir = document.getElementById('entry-direction');
         const helperRiskPct = document.getElementById('helper-max-risk');
         const btnUseQty = document.getElementById('btn-use-qty');
+        const slChips = document.querySelectorAll('.btn-sl-pct-chip');
+
+        function applyDefaultSlPct(pct) {
+            const price = parseFloat(entryPrice?.value) || 0;
+            if (price <= 0 || !entrySL) return;
+            const isShort = (entryDir?.value || 'LONG') === 'SHORT';
+            const slVal = isShort ? price * (1 + pct / 100) : price * (1 - pct / 100);
+            entrySL.value = slVal.toFixed(2);
+            updateEntryPreview();
+        }
+
+        function getActiveSlChipPct() {
+            const activeChip = document.querySelector('.btn-sl-pct-chip.active');
+            return parseFloat(activeChip?.getAttribute('data-pct')) || 5;
+        }
 
         function updateEntryPreview() {
             const price = parseFloat(entryPrice?.value) || 0;
@@ -5883,7 +6389,8 @@
 
             const amount = price * qty;
             const posSizePct = summary.totalPortfolioValue > 0 ? (amount / summary.totalPortfolioValue) * 100 : 0;
-            const riskPerShare = Math.max(0, price - sl);
+            const isShort = (entryDir?.value || 'LONG') === 'SHORT';
+            const riskPerShare = price > 0 && sl > 0 ? Math.abs(isShort ? (sl - price) : (price - sl)) : 0;
             const slPct = price > 0 ? (riskPerShare / price) * 100 : 0;
             const riskAmount = riskPerShare * qty;
             const portfolioRiskPct = summary.totalPortfolioValue > 0 ? (riskAmount / summary.totalPortfolioValue) * 100 : 0;
@@ -5925,7 +6432,43 @@
             }
         }
 
-        [entryPrice, entryQty, entrySL, helperRiskPct].forEach(el => {
+        if (entryPrice) {
+            entryPrice.addEventListener('input', () => {
+                if (entrySL && entrySL.dataset.manual !== '1') {
+                    applyDefaultSlPct(getActiveSlChipPct());
+                } else {
+                    updateEntryPreview();
+                }
+            });
+        }
+
+        if (entryDir) {
+            entryDir.addEventListener('change', () => {
+                if (entrySL && entrySL.dataset.manual !== '1') {
+                    applyDefaultSlPct(getActiveSlChipPct());
+                } else {
+                    updateEntryPreview();
+                }
+            });
+        }
+
+        if (entrySL) {
+            entrySL.addEventListener('input', () => {
+                entrySL.dataset.manual = entrySL.value ? '1' : '';
+                updateEntryPreview();
+            });
+        }
+
+        slChips.forEach(chip => {
+            chip.addEventListener('click', () => {
+                slChips.forEach(c => c.classList.remove('active'));
+                chip.classList.add('active');
+                if (entrySL) entrySL.dataset.manual = '';
+                applyDefaultSlPct(parseFloat(chip.getAttribute('data-pct')) || 5);
+            });
+        });
+
+        [entryQty, helperRiskPct].forEach(el => {
             if (el) el.addEventListener('input', updateEntryPreview);
         });
 
@@ -6014,6 +6557,10 @@
     // ─────────────────────────────────────────────────────────────
     function initTradeEntry() {
         const form = document.getElementById('trade-entry-form');
+        const stockInput = document.getElementById('entry-stock');
+        const existingOpenBanner = document.getElementById('entry-existing-open-banner');
+        const existingOpenText = document.getElementById('entry-existing-open-text');
+        const btnSwitchScaleIn = document.getElementById('btn-entry-switch-to-scalein');
         const reasonSelect = document.getElementById('entry-reason');
         const reasonCustom = document.getElementById('entry-reason-custom');
         const imageDropzone = document.getElementById('entry-chart-dropzone');
@@ -6021,6 +6568,38 @@
         const previewContainer = document.getElementById('entry-images-preview');
 
         populateSetupOptions();
+
+        let matchedOpenTradeId = null;
+        function checkExistingOpenTicker() {
+            const sym = (stockInput?.value || '').toUpperCase().trim();
+            const match = sym ? state.trades.find(t => t.status === 'OPEN' && (t.ticker || '').toUpperCase() === sym) : null;
+            if (match && existingOpenBanner && existingOpenText) {
+                const m = calculateTradeMetrics(match);
+                matchedOpenTradeId = match.id;
+                existingOpenText.textContent = `📌 ${match.ticker} already has an OPEN position (${m.currentQty} shares @ Avg ₹${formatNumber(m.weightedAvgPrice)}). Combine into one position?`;
+                existingOpenBanner.classList.remove('hidden');
+                existingOpenBanner.style.display = 'flex';
+            } else if (existingOpenBanner) {
+                matchedOpenTradeId = null;
+                existingOpenBanner.classList.add('hidden');
+                existingOpenBanner.style.display = 'none';
+            }
+        }
+        stockInput?.addEventListener('input', checkExistingOpenTicker);
+        stockInput?.addEventListener('change', checkExistingOpenTicker);
+        btnSwitchScaleIn?.addEventListener('click', () => {
+            if (!matchedOpenTradeId) return;
+            openScaleInModal(matchedOpenTradeId);
+            const preQty = document.getElementById('entry-qty')?.value;
+            const prePrice = document.getElementById('entry-buy-price')?.value;
+            const preDate = document.getElementById('entry-buy-date')?.value;
+            const preSl = document.getElementById('entry-stoploss')?.value;
+            if (preQty) document.getElementById('scale-qty-input').value = preQty;
+            if (prePrice) document.getElementById('scale-price-input').value = prePrice;
+            if (preDate) document.getElementById('scale-date-input').value = preDate;
+            if (preSl) document.getElementById('scale-sl-input').value = preSl;
+            updateScaleInPreview();
+        });
 
         if (reasonSelect) {
             reasonSelect.addEventListener('change', () => {
@@ -6164,6 +6743,12 @@
                 saveState();
 
                 form.reset();
+                const slField = document.getElementById('entry-stoploss');
+                if (slField) slField.dataset.manual = '';
+                document.querySelectorAll('.btn-sl-pct-chip').forEach(c => {
+                    c.classList.toggle('active', c.getAttribute('data-pct') === '5');
+                });
+                checkExistingOpenTicker();
                 state.tempEntryImages = [];
                 renderEntryImageThumbs();
                 document.getElementById('entry-buy-date').value = new Date().toISOString().split('T')[0];
@@ -6598,6 +7183,17 @@
             if (e.target === modal) hide();
         });
 
+        document.getElementById('btn-delete-from-edit-open')?.addEventListener('click', () => {
+            if (!activeEditTradeId) return;
+            const trade = state.trades.find(t => t.id === activeEditTradeId);
+            if (!trade) return;
+            if (confirm(`Are you sure you want to permanently delete "${trade.ticker}" from your Journal?`)) {
+                const delId = activeEditTradeId;
+                hide();
+                deleteTrade(delId);
+            }
+        });
+
         [priceInput, qtyInput, slInput].forEach(el => {
             if (el) el.addEventListener('input', updateEditTradePreview);
         });
@@ -6899,6 +7495,17 @@
             if (e.target === modal) hide();
         });
 
+        document.getElementById('btn-delete-from-edit-closed')?.addEventListener('click', () => {
+            if (!activeEditClosedTradeId) return;
+            const trade = state.trades.find(t => t.id === activeEditClosedTradeId);
+            if (!trade) return;
+            if (confirm(`Are you sure you want to permanently delete "${trade.ticker}" from your Journal?`)) {
+                const delId = activeEditClosedTradeId;
+                hide();
+                deleteTrade(delId);
+            }
+        });
+
         [entryPriceInput, qtyInput, slInput, exitPriceInput, entryDateInput, exitDateInput, dirSelect].forEach(el => {
             if (el) el.addEventListener('input', updateEditClosedPreview);
             if (el) el.addEventListener('change', updateEditClosedPreview);
@@ -7152,6 +7759,17 @@
             });
 
             if (!isNaN(newSl) && newSl > 0) {
+                const prevSl = Number(trade.stoploss) || 0;
+                if (!trade.initialStoploss && prevSl > 0) trade.initialStoploss = prevSl;
+                if (Math.abs(newSl - prevSl) > 0.005) {
+                    if (!Array.isArray(trade.slHistory)) trade.slHistory = [];
+                    trade.slHistory.push({
+                        date: addDate,
+                        oldSl: prevSl,
+                        newSl: newSl,
+                        reason: `Scale-In SL Update: ${reason}`
+                    });
+                }
                 trade.stoploss = newSl;
             }
 
@@ -7164,16 +7782,301 @@
             showToast(`Added ${addQty} shares to ${trade.ticker} at ${formatCurrency(addPrice)}. New Avg: ${formatCurrency(updatedMetrics.weightedAvgPrice)}`, 'success');
             renderSummaryBar();
             renderOpenTrades();
+            renderActivityFeed();
         });
     }
 
     // ─────────────────────────────────────────────────────────────
-    // 13. CLOSE TRADE & PARTIAL EXIT MODALS
+    // 12B. TRAIL / SHIFT STOPLOSS (NEW SL) MODAL
+    // ─────────────────────────────────────────────────────────────
+    let activeShiftSlTradeId = null;
+
+    function openShiftSlModal(id) {
+        const trade = state.trades.find(t => t.id === id);
+        if (!trade) return;
+        activeShiftSlTradeId = id;
+
+        const m = calculateTradeMetrics(trade);
+        const modal = document.getElementById('shift-sl-modal');
+        const titleEl = document.getElementById('shift-sl-title');
+        const avgEl = document.getElementById('shift-sl-avg-buy');
+        const cmpEl = document.getElementById('shift-sl-cmp');
+        const initSlEl = document.getElementById('shift-sl-initial');
+        const curSlEl = document.getElementById('shift-sl-current');
+        const newSlInput = document.getElementById('shift-sl-new-price');
+        const dateInput = document.getElementById('shift-sl-date');
+        const histWrap = document.getElementById('shift-sl-history-wrap');
+        const histList = document.getElementById('shift-sl-history-list');
+
+        if (titleEl) titleEl.textContent = `🛡️ New SL / Trail SL — ${trade.ticker}`;
+        if (avgEl) avgEl.textContent = formatCurrency(m.weightedAvgPrice);
+        if (cmpEl) cmpEl.textContent = formatCurrency(trade.cmp || m.weightedAvgPrice);
+        if (initSlEl) initSlEl.textContent = trade.initialStoploss ? formatCurrency(trade.initialStoploss) : '—';
+        if (curSlEl) curSlEl.textContent = `${formatCurrency(trade.stoploss)} (${m.slPct.toFixed(1)}%)`;
+        if (newSlInput) newSlInput.value = trade.stoploss || '';
+        if (dateInput) dateInput.value = new Date().toISOString().split('T')[0];
+
+        if (histWrap && histList) {
+            const hist = Array.isArray(trade.slHistory) ? trade.slHistory : [];
+            if (hist.length > 0) {
+                histWrap.classList.remove('hidden');
+                histList.innerHTML = hist.slice().reverse().map(h => `
+                    <div class="sl-history-row">
+                        <span class="mono">${escapeHtml(h.date)}</span>
+                        <span class="mono">₹${formatNumber(h.oldSl)} → <strong class="text-win">₹${formatNumber(h.newSl)}</strong></span>
+                        <span class="text-muted">${escapeHtml(h.reason || 'Trail')}</span>
+                    </div>
+                `).join('');
+            } else {
+                histWrap.classList.add('hidden');
+                histList.innerHTML = '';
+            }
+        }
+
+        updateShiftSlPreview();
+        modal?.classList.remove('hidden');
+    }
+
+    function updateShiftSlPreview() {
+        if (!activeShiftSlTradeId) return;
+        const trade = state.trades.find(t => t.id === activeShiftSlTradeId);
+        if (!trade) return;
+        const m = calculateTradeMetrics(trade);
+        const newSl = parseFloat(document.getElementById('shift-sl-new-price')?.value) || 0;
+        const previewEl = document.getElementById('shift-sl-preview-text');
+        if (!previewEl) return;
+
+        if (newSl <= 0) {
+            previewEl.textContent = 'Enter a valid New SL price.';
+            return;
+        }
+        const isLong = m.isLong;
+        const protectedPerShare = isLong ? (newSl - m.weightedAvgPrice) : (m.weightedAvgPrice - newSl);
+        const protectedRs = protectedPerShare * m.currentQty;
+        const newSlDistPct = m.weightedAvgPrice > 0 ? (Math.abs(m.weightedAvgPrice - newSl) / m.weightedAvgPrice) * 100 : 0;
+        const protectedR = m.initialRiskAmount > 0 ? (protectedRs / m.initialRiskAmount) : 0;
+
+        if (protectedRs >= 0) {
+            previewEl.innerHTML = `New SL: <strong class="text-win">₹${formatNumber(newSl)}</strong> · Locks minimum <strong class="text-win">${formatCurrency(protectedRs)} (${protectedR.toFixed(2)}R)</strong> profit!`;
+        } else {
+            previewEl.innerHTML = `New SL: <strong>₹${formatNumber(newSl)}</strong> (${newSlDistPct.toFixed(1)}% below cost) · Open Risk: <strong class="text-loss">${formatCurrency(Math.abs(protectedRs))}</strong>`;
+        }
+    }
+
+    function initShiftSlModal() {
+        const modal = document.getElementById('shift-sl-modal');
+        const btnX = document.getElementById('btn-shift-sl-x');
+        const btnCancel = document.getElementById('btn-cancel-shift-sl');
+        const btnConfirm = document.getElementById('btn-confirm-shift-sl');
+        const newSlInput = document.getElementById('shift-sl-new-price');
+
+        function hide() {
+            modal?.classList.add('hidden');
+            activeShiftSlTradeId = null;
+        }
+        btnX?.addEventListener('click', hide);
+        btnCancel?.addEventListener('click', hide);
+        newSlInput?.addEventListener('input', updateShiftSlPreview);
+
+        document.querySelectorAll('.btn-sl-shift-preset').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (!activeShiftSlTradeId || !newSlInput) return;
+                const trade = state.trades.find(t => t.id === activeShiftSlTradeId);
+                if (!trade) return;
+                const m = calculateTradeMetrics(trade);
+                const cmp = Number(trade.cmp || m.weightedAvgPrice);
+                const preset = btn.getAttribute('data-preset');
+                let target = m.weightedAvgPrice;
+                if (preset === 'breakeven') target = m.weightedAvgPrice;
+                else if (preset === 'cmp5') target = m.isLong ? (cmp * 0.95) : (cmp * 1.05);
+                else if (preset === 'lock5') target = m.isLong ? (m.weightedAvgPrice * 1.05) : (m.weightedAvgPrice * 0.95);
+                newSlInput.value = target.toFixed(2);
+                updateShiftSlPreview();
+            });
+        });
+
+        btnConfirm?.addEventListener('click', () => {
+            if (!activeShiftSlTradeId) return;
+            const trade = state.trades.find(t => t.id === activeShiftSlTradeId);
+            if (!trade) return;
+            const newSl = parseFloat(newSlInput?.value);
+            const shiftDate = document.getElementById('shift-sl-date')?.value || new Date().toISOString().split('T')[0];
+            const reason = document.getElementById('shift-sl-reason')?.value || 'Trailing SL Update';
+
+            if (isNaN(newSl) || newSl <= 0) {
+                showToast('Please enter a valid positive New SL price.', 'error');
+                return;
+            }
+            const oldSl = Number(trade.stoploss) || 0;
+            if (!trade.initialStoploss && oldSl > 0) {
+                trade.initialStoploss = oldSl;
+            }
+            if (!Array.isArray(trade.slHistory)) trade.slHistory = [];
+            trade.slHistory.push({
+                date: shiftDate,
+                oldSl: oldSl,
+                newSl: newSl,
+                reason: reason
+            });
+            trade.stoploss = newSl;
+            saveState();
+            hide();
+
+            showToast(`🛡️ ${trade.ticker} SL shifted: ₹${formatNumber(oldSl)} → ₹${formatNumber(newSl)}`, 'success');
+            renderSummaryBar();
+            renderOpenTrades();
+            renderActivityFeed();
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 13. CLOSE TRADE & MULTI-EXIT (PARTIAL BOOKING) MODALS
     // ─────────────────────────────────────────────────────────────
     let activeCloseTradeId = null;
     let activePartialTradeId = null;
+    let closeExitLots = [];
 
-    function openCloseModal(id) {
+    function renderCloseExitLots(trade) {
+        const listEl = document.getElementById('close-exit-lots-list');
+        if (!listEl || !trade) return;
+        listEl.innerHTML = closeExitLots.map((lot, idx) => `
+            <div class="exit-lot-row" data-idx="${idx}">
+                <div>
+                    <label>Exit Date (Lot #${idx + 1})</label>
+                    <input type="date" class="form-input close-lot-date" data-idx="${idx}" value="${escapeHtml(lot.date)}">
+                </div>
+                <div>
+                    <label>Qty to Sell</label>
+                    <input type="number" class="form-input close-lot-qty" data-idx="${idx}" step="1" min="1" value="${lot.qty}">
+                </div>
+                <div>
+                    <label>Exit Price (₹)</label>
+                    <input type="number" class="form-input close-lot-price" data-idx="${idx}" step="0.01" min="0.01" value="${lot.price}">
+                </div>
+                <div>
+                    <label>Lot Note / Trigger</label>
+                    <input type="text" class="form-input close-lot-note" data-idx="${idx}" placeholder="e.g. Partial @ 2R" value="${escapeHtml(lot.reason || '')}">
+                </div>
+                <div>
+                    ${closeExitLots.length > 1 ? `<button type="button" class="btn-remove-exit-lot" data-idx="${idx}" title="Remove lot">&times;</button>` : `<span style="display:inline-block;width:30px;"></span>`}
+                </div>
+            </div>
+        `).join('');
+
+        listEl.querySelectorAll('.close-lot-date').forEach(el => {
+            el.addEventListener('input', (e) => {
+                const i = Number(e.target.getAttribute('data-idx'));
+                if (closeExitLots[i]) closeExitLots[i].date = e.target.value;
+                updateCloseExitSummary(trade);
+            });
+        });
+        listEl.querySelectorAll('.close-lot-qty').forEach(el => {
+            el.addEventListener('input', (e) => {
+                const i = Number(e.target.getAttribute('data-idx'));
+                if (closeExitLots[i]) closeExitLots[i].qty = parseInt(e.target.value, 10) || 0;
+                updateCloseExitSummary(trade);
+            });
+        });
+        listEl.querySelectorAll('.close-lot-price').forEach(el => {
+            el.addEventListener('input', (e) => {
+                const i = Number(e.target.getAttribute('data-idx'));
+                if (closeExitLots[i]) closeExitLots[i].price = parseFloat(e.target.value) || 0;
+                updateCloseExitSummary(trade);
+            });
+        });
+        listEl.querySelectorAll('.close-lot-note').forEach(el => {
+            el.addEventListener('input', (e) => {
+                const i = Number(e.target.getAttribute('data-idx'));
+                if (closeExitLots[i]) closeExitLots[i].reason = e.target.value;
+            });
+        });
+        listEl.querySelectorAll('.btn-remove-exit-lot').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const i = Number(e.currentTarget.getAttribute('data-idx'));
+                closeExitLots.splice(i, 1);
+                renderCloseExitLots(trade);
+                updateCloseExitSummary(trade);
+            });
+        });
+    }
+
+    function updateCloseExitSummary(trade) {
+        if (!trade) return;
+        const m = calculateTradeMetrics(trade);
+        const curQty = m.currentQty;
+        let totalExitQty = 0;
+        let totalExitVal = 0;
+        let estPnl = 0;
+
+        closeExitLots.forEach(lot => {
+            const q = Number(lot.qty) || 0;
+            const p = Number(lot.price) || 0;
+            if (q > 0 && p > 0) {
+                totalExitQty += q;
+                totalExitVal += (q * p);
+                estPnl += m.isLong ? (p - m.weightedAvgPrice) * q : (m.weightedAvgPrice - p) * q;
+            }
+        });
+
+        const remQty = curQty - totalExitQty;
+        const avgExit = totalExitQty > 0 ? (totalExitVal / totalExitQty) : 0;
+        const bookedPct = curQty > 0 ? (totalExitQty / curQty) * 100 : 0;
+
+        const elExitQty = document.getElementById('close-sum-exit-qty');
+        const elRemQty = document.getElementById('close-sum-rem-qty');
+        const elAvg = document.getElementById('close-sum-avg-price');
+        const elPnl = document.getElementById('close-sum-pnl');
+        const elStatusNote = document.getElementById('close-sum-status-note');
+        const btnConfirm = document.getElementById('btn-confirm-close');
+        const fullReviewEl = document.getElementById('close-full-review-fields');
+
+        const hiddenDate = document.getElementById('close-sell-date');
+        const hiddenPrice = document.getElementById('close-sell-price');
+        if (closeExitLots.length > 0) {
+            const lastLot = closeExitLots[closeExitLots.length - 1];
+            if (hiddenDate) hiddenDate.value = lastLot.date || '';
+            if (hiddenPrice) hiddenPrice.value = lastLot.price || '';
+        }
+
+        if (elExitQty) elExitQty.textContent = `${totalExitQty} / ${curQty} (${bookedPct.toFixed(0)}%)`;
+        if (elRemQty) {
+            elRemQty.textContent = `${remQty} shares`;
+            elRemQty.className = `preview-value mono ${remQty < 0 ? 'text-loss' : ''}`;
+        }
+        if (elAvg) elAvg.textContent = avgExit > 0 ? formatCurrency(avgExit) : '—';
+        if (elPnl) {
+            elPnl.textContent = totalExitQty > 0 ? formatCurrency(estPnl) : '—';
+            elPnl.className = `preview-value mono ${estPnl >= 0 ? 'text-win' : 'text-loss'}`;
+        }
+
+        if (totalExitQty <= 0) {
+            if (elStatusNote) {
+                elStatusNote.textContent = '⚠️ Enter at least 1 share and exit price.';
+                elStatusNote.style.color = 'var(--loss-color)';
+            }
+        } else if (remQty < 0) {
+            if (elStatusNote) {
+                elStatusNote.textContent = `⚠️ Exit qty (${totalExitQty}) exceeds open shares (${curQty})!`;
+                elStatusNote.style.color = 'var(--loss-color)';
+            }
+        } else if (remQty > 0) {
+            if (elStatusNote) {
+                elStatusNote.textContent = `✂️ Partial Booking (${closeExitLots.length} lot${closeExitLots.length > 1 ? 's' : ''}) — ${remQty} shares will stay OPEN in Positions.`;
+                elStatusNote.style.color = 'var(--accent-primary)';
+            }
+            if (btnConfirm) btnConfirm.textContent = `✂️ Book Partial (${totalExitQty} sh · Keep Open)`;
+            fullReviewEl?.classList.add('hidden');
+        } else {
+            if (elStatusNote) {
+                elStatusNote.textContent = `🏁 Full Close (${closeExitLots.length} lot${closeExitLots.length > 1 ? 's' : ''}) — Remaining ${curQty} shares will close completely.`;
+                elStatusNote.style.color = 'var(--win-color)';
+            }
+            if (btnConfirm) btnConfirm.textContent = 'Confirm & Close Trade';
+            fullReviewEl?.classList.remove('hidden');
+        }
+    }
+
+    function openCloseModal(id, presetPct = 100) {
         const trade = state.trades.find(t => t.id === id);
         if (!trade) return;
         activeCloseTradeId = id;
@@ -7182,17 +8085,28 @@
 
         const modal = document.getElementById('close-trade-modal');
         const stockTitle = document.getElementById('close-trade-stock');
-        const sellDate = document.getElementById('close-sell-date');
-        const sellPrice = document.getElementById('close-sell-price');
         const reasonSelect = document.getElementById('close-selling-reason');
         const remarks = document.getElementById('close-remarks');
         const starContainer = document.getElementById('close-star-rating');
 
-        if (stockTitle) stockTitle.textContent = `${trade.ticker} (${m.currentQty} shares remaining)`;
-        if (sellDate) sellDate.value = new Date().toISOString().split('T')[0];
-        if (sellPrice) sellPrice.value = trade.cmp || m.weightedAvgPrice;
-        if (reasonSelect) reasonSelect.value = 'Target achieved';
+        if (stockTitle) stockTitle.textContent = `${trade.ticker} (${m.currentQty} shares open)`;
+        if (reasonSelect) reasonSelect.value = presetPct < 100 ? 'Partial Profit Booking' : 'Target achieved';
         if (remarks) remarks.value = '';
+
+        const initQty = presetPct < 100 ? Math.max(1, Math.floor((m.currentQty * presetPct) / 100)) : m.currentQty;
+        closeExitLots = [{
+            date: new Date().toISOString().split('T')[0],
+            qty: initQty,
+            price: Number(trade.cmp || m.weightedAvgPrice),
+            reason: presetPct < 100 ? 'Partial Profit Booking' : 'Target / Exit'
+        }];
+
+        document.querySelectorAll('.btn-qty-pct-chip').forEach(ch => {
+            ch.classList.toggle('active', Number(ch.getAttribute('data-pct')) === presetPct);
+        });
+
+        renderCloseExitLots(trade);
+        updateCloseExitSummary(trade);
 
         let selectedRating = 4;
         if (starContainer) {
@@ -7228,16 +8142,56 @@
         const btnCloseX = document.getElementById('btn-modal-x');
         const btnCancel = document.getElementById('btn-cancel-close');
         const btnConfirm = document.getElementById('btn-confirm-close');
+        const btnAddLot = document.getElementById('btn-add-close-lot');
         const reasonSelect = document.getElementById('close-selling-reason');
         const reasonCustom = document.getElementById('close-reason-custom');
 
         function hideModal() {
             modal?.classList.add('hidden');
             activeCloseTradeId = null;
+            closeExitLots = [];
         }
 
         btnCloseX?.addEventListener('click', hideModal);
         btnCancel?.addEventListener('click', hideModal);
+
+        document.querySelectorAll('.btn-qty-pct-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                if (!activeCloseTradeId) return;
+                const trade = state.trades.find(t => t.id === activeCloseTradeId);
+                if (!trade) return;
+                const m = calculateTradeMetrics(trade);
+                const pct = Number(chip.getAttribute('data-pct')) || 100;
+                document.querySelectorAll('.btn-qty-pct-chip').forEach(c => c.classList.remove('active'));
+                chip.classList.add('active');
+                const targetQty = pct === 100 ? m.currentQty : Math.max(1, Math.floor((m.currentQty * pct) / 100));
+                closeExitLots = [{
+                    date: closeExitLots[0]?.date || new Date().toISOString().split('T')[0],
+                    qty: targetQty,
+                    price: closeExitLots[0]?.price || Number(trade.cmp || m.weightedAvgPrice),
+                    reason: pct < 100 ? `Partial Booking (${pct}%)` : 'Full Exit'
+                }];
+                renderCloseExitLots(trade);
+                updateCloseExitSummary(trade);
+            });
+        });
+
+        btnAddLot?.addEventListener('click', () => {
+            if (!activeCloseTradeId) return;
+            const trade = state.trades.find(t => t.id === activeCloseTradeId);
+            if (!trade) return;
+            const m = calculateTradeMetrics(trade);
+            const allocated = closeExitLots.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+            const remaining = Math.max(1, m.currentQty - allocated);
+            closeExitLots.push({
+                date: new Date().toISOString().split('T')[0],
+                qty: remaining,
+                price: Number(trade.cmp || m.weightedAvgPrice),
+                reason: `Exit Lot #${closeExitLots.length + 1}`
+            });
+            renderCloseExitLots(trade);
+            updateCloseExitSummary(trade);
+        });
 
         if (reasonSelect) {
             reasonSelect.addEventListener('change', () => {
@@ -7253,42 +8207,97 @@
             if (!activeCloseTradeId) return;
             const trade = state.trades.find(t => t.id === activeCloseTradeId);
             if (!trade) return;
+            const m = calculateTradeMetrics(trade);
 
-            const sellDate = document.getElementById('close-sell-date')?.value || new Date().toISOString().split('T')[0];
-            const sellPrice = parseFloat(document.getElementById('close-sell-price')?.value);
-            let sellReason = reasonSelect?.value;
-            if (sellReason === '__custom__') sellReason = reasonCustom?.value?.trim() || 'Custom';
-            const remarks = document.getElementById('close-remarks')?.value || '';
-
-            if (isNaN(sellPrice) || sellPrice <= 0) {
-                showToast('Please enter a valid sell price.', 'error');
+            const validLots = closeExitLots.filter(l => (Number(l.qty) || 0) > 0 && (Number(l.price) || 0) > 0);
+            if (validLots.length === 0) {
+                showToast('Please enter at least one valid exit quantity and price.', 'error');
+                return;
+            }
+            const totalExitQty = validLots.reduce((s, l) => s + Number(l.qty), 0);
+            if (totalExitQty > m.currentQty) {
+                showToast(`Total exit qty (${totalExitQty}) exceeds available open shares (${m.currentQty}).`, 'error');
                 return;
             }
 
-            const selectedMistakes = [];
-            document.querySelectorAll('#close-mistake-tags input[type="checkbox"]:checked').forEach(cb => {
-                selectedMistakes.push(cb.value);
-            });
+            let sellReason = reasonSelect?.value;
+            if (sellReason === '__custom__') sellReason = reasonCustom?.value?.trim() || 'Custom';
 
-            const activeStars = document.querySelectorAll('#close-star-rating .star.active').length || 3;
+            if (!Array.isArray(trade.partialExits)) trade.partialExits = [];
 
-            trade.status = 'CLOSED';
-            trade.exitDate = sellDate;
-            trade.exitPrice = sellPrice;
-            trade.exitReason = sellReason;
-            trade.mistakes = selectedMistakes.length ? selectedMistakes : ['None'];
-            trade.rating = activeStars;
-            trade.postMortemNotes = remarks;
+            const remQty = m.currentQty - totalExitQty;
+            if (remQty > 0) {
+                // Partial Booking: record all lots as partialExits and keep trade OPEN
+                validLots.forEach(l => {
+                    trade.partialExits.push({
+                        date: l.date || new Date().toISOString().split('T')[0],
+                        price: Number(l.price),
+                        qty: Number(l.qty),
+                        reason: (l.reason || '').trim() || sellReason
+                    });
+                });
+                trade.currentQty = remQty;
+                saveState();
+                hideModal();
+                showToast(`✂️ Partial Booking saved for ${trade.ticker}: exited ${totalExitQty} shares, ${remQty} still OPEN.`, 'success');
+            } else {
+                // Full Close: earlier lots go to partialExits, last lot becomes final exit
+                const sortedLots = validLots.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+                const finalLot = sortedLots[sortedLots.length - 1];
+                for (let i = 0; i < sortedLots.length - 1; i++) {
+                    const l = sortedLots[i];
+                    trade.partialExits.push({
+                        date: l.date || new Date().toISOString().split('T')[0],
+                        price: Number(l.price),
+                        qty: Number(l.qty),
+                        reason: (l.reason || '').trim() || 'Partial Exit before close'
+                    });
+                }
 
-            saveState();
-            hideModal();
-            showToast(`Trade for ${trade.ticker} closed successfully!`, 'success');
+                const remarks = document.getElementById('close-remarks')?.value || '';
+                const selectedMistakes = [];
+                document.querySelectorAll('#close-mistake-tags input[type="checkbox"]:checked').forEach(cb => {
+                    selectedMistakes.push(cb.value);
+                });
+                const activeStars = document.querySelectorAll('#close-star-rating .star.active').length || 4;
+
+                trade.status = 'CLOSED';
+                trade.currentQty = 0;
+                trade.exitDate = finalLot.date || new Date().toISOString().split('T')[0];
+                trade.exitPrice = Number(finalLot.price);
+                trade.exitReason = sellReason;
+                trade.mistakes = selectedMistakes.length ? selectedMistakes : ['None'];
+                trade.rating = activeStars;
+                trade.postMortemNotes = remarks;
+
+                saveState();
+                hideModal();
+                showToast(`🏁 Trade for ${trade.ticker} closed (${sortedLots.length} exit lot${sortedLots.length > 1 ? 's' : ''})!`, 'success');
+            }
 
             renderSummaryBar();
             renderOpenTrades();
             renderClosedTrades();
             renderAnalyticsCharts();
+            renderActivityFeed();
         });
+    }
+
+    function updatePartialExitPreview() {
+        if (!activePartialTradeId) return;
+        const trade = state.trades.find(t => t.id === activePartialTradeId);
+        const el = document.getElementById('partial-preview-pnl');
+        if (!trade || !el) return;
+        const m = calculateTradeMetrics(trade);
+        const qty = parseInt(document.getElementById('partial-qty-input')?.value, 10) || 0;
+        const price = parseFloat(document.getElementById('partial-price-input')?.value) || 0;
+        if (qty > 0 && price > 0) {
+            const pnl = m.isLong ? (price - m.weightedAvgPrice) * qty : (m.weightedAvgPrice - price) * qty;
+            el.textContent = `${formatCurrency(pnl)} (${m.currentQty - qty} shares stay open)`;
+            el.className = `mono ${pnl >= 0 ? 'text-win' : 'text-loss'}`;
+        } else {
+            el.textContent = '—';
+        }
     }
 
     function openPartialExitModal(id) {
@@ -7307,15 +8316,16 @@
 
         const curQty = m.currentQty;
 
-        if (stockTitle) stockTitle.textContent = `${trade.ticker} — Trim Position`;
-        if (availableQty) availableQty.textContent = `Remaining shares: ${curQty}`;
+        if (stockTitle) stockTitle.textContent = `${trade.ticker} — Trim / Partial Booking`;
+        if (availableQty) availableQty.textContent = `Open shares: ${curQty}`;
         if (exitQtyInput) {
-            exitQtyInput.max = curQty - 1;
+            exitQtyInput.max = curQty;
             exitQtyInput.value = Math.max(1, Math.floor(curQty / 2));
         }
         if (exitPriceInput) exitPriceInput.value = trade.cmp || m.weightedAvgPrice;
         if (exitDateInput) exitDateInput.value = new Date().toISOString().split('T')[0];
 
+        updatePartialExitPreview();
         modal?.classList.remove('hidden');
     }
 
@@ -7324,6 +8334,9 @@
         const btnX = document.getElementById('btn-partial-modal-x');
         const btnCancel = document.getElementById('btn-cancel-partial');
         const btnConfirm = document.getElementById('btn-confirm-partial');
+        const btnMultiLot = document.getElementById('btn-partial-open-multilot');
+        const qtyInput = document.getElementById('partial-qty-input');
+        const priceInput = document.getElementById('partial-price-input');
 
         function hide() {
             modal?.classList.add('hidden');
@@ -7332,6 +8345,27 @@
 
         btnX?.addEventListener('click', hide);
         btnCancel?.addEventListener('click', hide);
+        qtyInput?.addEventListener('input', updatePartialExitPreview);
+        priceInput?.addEventListener('input', updatePartialExitPreview);
+
+        document.querySelectorAll('.btn-partial-pct-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                if (!activePartialTradeId || !qtyInput) return;
+                const trade = state.trades.find(t => t.id === activePartialTradeId);
+                if (!trade) return;
+                const m = calculateTradeMetrics(trade);
+                const pct = Number(chip.getAttribute('data-pct')) || 50;
+                qtyInput.value = Math.max(1, Math.min(m.currentQty - 1, Math.floor((m.currentQty * pct) / 100)));
+                updatePartialExitPreview();
+            });
+        });
+
+        btnMultiLot?.addEventListener('click', () => {
+            const id = activePartialTradeId;
+            if (!id) return;
+            hide();
+            openCloseModal(id, 50);
+        });
 
         btnConfirm?.addEventListener('click', () => {
             if (!activePartialTradeId) return;
@@ -7342,12 +8376,12 @@
             const trimQty = parseInt(document.getElementById('partial-qty-input')?.value, 10);
             const trimPrice = parseFloat(document.getElementById('partial-price-input')?.value);
             const trimDate = document.getElementById('partial-date-input')?.value || new Date().toISOString().split('T')[0];
-            const trimReason = document.getElementById('partial-reason-input')?.value || 'Partial Profit at 2R';
+            const trimReason = document.getElementById('partial-reason-input')?.value || 'Booked partial profit at 2R';
 
             const curQty = m.currentQty;
 
             if (isNaN(trimQty) || trimQty <= 0 || trimQty >= curQty) {
-                showToast(`Trim quantity must be between 1 and ${curQty - 1}. To close completely, use Close Trade.`, 'error');
+                showToast(`Trim quantity must be between 1 and ${curQty - 1}. To book 100%, use Exit / Close.`, 'error');
                 return;
             }
             if (isNaN(trimPrice) || trimPrice <= 0) {
@@ -7368,9 +8402,10 @@
             saveState();
             hide();
 
-            showToast(`Trimmed ${trimQty} shares of ${trade.ticker} at ${trimPrice}`, 'success');
+            showToast(`✂️ Trimmed ${trimQty} shares of ${trade.ticker} at ${formatCurrency(trimPrice)}`, 'success');
             renderSummaryBar();
             renderOpenTrades();
+            renderActivityFeed();
         });
     }
 
@@ -7478,10 +8513,10 @@
         if (Array.isArray(trade.partialExits) && trade.partialExits.length > 0) {
             partialExitsHtml = `
                 <div class="preview-card mt-md">
-                    <h4 class="card-title">Partial Profit Takes (Scale Outs)</h4>
+                    <h4 class="card-title">Partial Profit Takes (Scale Outs / Partial Bookings)</h4>
                     <table class="data-table">
                         <thead>
-                            <tr><th>Date</th><th class="num">Qty</th><th class="num">Exit Price</th><th>Reason</th></tr>
+                            <tr><th>Date</th><th class="num">Qty</th><th class="num">Exit Price</th><th class="num">Value</th><th>Reason</th></tr>
                         </thead>
                         <tbody>
                             ${trade.partialExits.map(p => `
@@ -7489,7 +8524,32 @@
                                     <td>${p.date}</td>
                                     <td class="num">${p.qty}</td>
                                     <td class="num">${formatNumber(p.price)}</td>
+                                    <td class="num">${formatNumber((Number(p.qty) || 0) * (Number(p.price) || 0))}</td>
                                     <td>${escapeHtml(p.reason)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        let slHistoryHtml = '';
+        if (Array.isArray(trade.slHistory) && trade.slHistory.length > 0) {
+            slHistoryHtml = `
+                <div class="preview-card mt-md">
+                    <h4 class="card-title">🛡️ Stoploss Shift / Trailing History</h4>
+                    <table class="data-table">
+                        <thead>
+                            <tr><th>Date</th><th class="num">Old SL</th><th class="num">New SL</th><th>Reason</th></tr>
+                        </thead>
+                        <tbody>
+                            ${trade.slHistory.map(sh => `
+                                <tr>
+                                    <td>${escapeHtml(sh.date)}</td>
+                                    <td class="num text-muted">₹${formatNumber(sh.oldSl)}</td>
+                                    <td class="num text-win"><strong>₹${formatNumber(sh.newSl)}</strong></td>
+                                    <td>${escapeHtml(sh.reason || 'Trailing')}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -7514,6 +8574,7 @@
                         <div class="preview-item"><span class="preview-label">Total Cost Basis</span><span class="preview-value">${formatCurrency(m.totalBuyCost)}</span></div>
                         <div class="preview-item"><span class="preview-label">1R Initial Risk</span><span class="preview-value">${formatCurrency(m.initialRiskAmount)}</span></div>
                         <div class="preview-item"><span class="preview-label">Holding Days</span><span class="preview-value">${m.daysHeld} days</span></div>
+                        <div class="preview-item"><span class="preview-label">Brokerage &amp; Taxes</span><span class="preview-value">${m.totalCharges > 0 ? formatCurrency(m.totalCharges) : '—'}</span></div>
                         <div class="preview-item"><span class="preview-label">Status</span><span class="preview-value">${trade.status}</span></div>
                     </div>
 
@@ -7530,12 +8591,14 @@
                         <div class="preview-grid mt-md" style="border-top:1px solid var(--border-card); padding-top:14px;">
                             <div class="preview-item"><span class="preview-label">CMP</span><span class="preview-value">${formatNumber(trade.cmp)}</span></div>
                             <div class="preview-item"><span class="preview-label">Running P&L</span><span class="preview-value ${m.totalRunningProfit >= 0 ? 'text-win' : 'text-loss'}">${formatCurrency(m.totalRunningProfit)}</span></div>
+                            <div class="preview-item"><span class="preview-label">Booked Partial Profit</span><span class="preview-value ${m.partialProfit >= 0 ? 'text-win' : 'text-loss'}">${m.totalTrimmedQty > 0 ? formatCurrency(m.partialProfit) : '—'}</span></div>
                             <div class="preview-item"><span class="preview-label">Current R</span><span class="preview-value ${m.currentR >= 0 ? 'text-win' : 'text-loss'}">${formatR(m.currentR)}</span></div>
                         </div>
                     `}
 
                     ${scaleInHtml}
                     ${partialExitsHtml}
+                    ${slHistoryHtml}
 
                     <div class="mt-md">
                         <h4 class="card-title">Initial Trade Hypothesis & Entry Notes</h4>
@@ -7711,16 +8774,41 @@
     function initCapitalModal() {
         const modal = document.getElementById('add-capital-modal');
         const btnAdd = document.getElementById('btn-add-capital');
+        const btnDashFund = document.getElementById('btn-dash-manage-fund');
         const btnX = document.getElementById('btn-capital-modal-x');
         const btnCancel = document.getElementById('btn-cancel-capital');
         const btnConfirm = document.getElementById('btn-confirm-capital');
+        const btnModeAdd = document.getElementById('btn-cap-mode-add');
+        const btnModeWithdraw = document.getElementById('btn-cap-mode-withdraw');
 
-        btnAdd?.addEventListener('click', () => {
+        let capMode = 'add';
+        function setCapMode(mode) {
+            capMode = mode;
+            btnModeAdd?.classList.toggle('active', mode === 'add');
+            btnModeWithdraw?.classList.toggle('active', mode === 'withdraw');
+            if (btnConfirm) {
+                btnConfirm.textContent = mode === 'add' ? '➕ Save Added Fund' : '➖ Save Withdrawal';
+            }
+        }
+        btnModeAdd?.addEventListener('click', () => setCapMode('add'));
+        btnModeWithdraw?.addEventListener('click', () => setCapMode('withdraw'));
+
+        function openCapModal() {
+            const summary = calculatePortfolioSummary();
+            const elAdded = document.getElementById('cap-modal-added');
+            const elTotal = document.getElementById('cap-modal-total');
+            if (elAdded) elAdded.textContent = formatCurrency(summary.totalAddedFund);
+            if (elTotal) elTotal.textContent = formatCurrency(summary.totalPortfolioValue);
+
             document.getElementById('capital-date').value = new Date().toISOString().split('T')[0];
             document.getElementById('capital-desc').value = '';
             document.getElementById('capital-amount').value = '';
+            setCapMode('add');
             modal?.classList.remove('hidden');
-        });
+        }
+
+        btnAdd?.addEventListener('click', openCapModal);
+        btnDashFund?.addEventListener('click', openCapModal);
 
         function hide() { modal?.classList.add('hidden'); }
         btnX?.addEventListener('click', hide);
@@ -7728,26 +8816,28 @@
 
         btnConfirm?.addEventListener('click', () => {
             const date = document.getElementById('capital-date')?.value || new Date().toISOString().split('T')[0];
-            const desc = document.getElementById('capital-desc')?.value?.trim() || 'Capital Adjustment';
-            const amt = parseFloat(document.getElementById('capital-amount')?.value);
+            const desc = document.getElementById('capital-desc')?.value?.trim() || (capMode === 'add' ? 'Fund Added' : 'Fund Withdrawn');
+            const rawAmt = parseFloat(document.getElementById('capital-amount')?.value);
 
-            if (isNaN(amt) || amt === 0) {
+            if (isNaN(rawAmt) || rawAmt === 0) {
                 showToast('Please enter a valid non-zero amount.', 'error');
                 return;
             }
+
+            const finalAmt = rawAmt < 0 ? rawAmt : (capMode === 'withdraw' ? -Math.abs(rawAmt) : Math.abs(rawAmt));
 
             state.capitalLedger.push({
                 id: 'cap_' + Date.now(),
                 date,
                 desc,
-                amount: amt
+                amount: finalAmt
             });
 
             saveState();
             hide();
             renderCapitalLedger();
             renderSummaryBar();
-            showToast('Capital entry recorded.', 'success');
+            showToast(finalAmt > 0 ? `➕ Added ${formatCurrency(finalAmt)} to Fund!` : `➖ Recorded withdrawal of ${formatCurrency(Math.abs(finalAmt))}.`, 'success');
         });
     }
 
@@ -7927,7 +9017,7 @@
             if (!file) return;
 
             const reader = new FileReader();
-            if (file.name.endsWith('.json')) {
+            if (file.name.toLowerCase().endsWith('.json')) {
                 reader.onload = (event) => {
                     try {
                         const parsed = JSON.parse(event.target.result);
@@ -7944,52 +9034,886 @@
                     }
                 };
                 reader.readAsText(file);
-            } else if (file.name.endsWith('.xlsx') || file.name.endsWith('.csv')) {
+            } else if (/\.(xlsx|xls|csv)$/i.test(file.name)) {
                 reader.onload = (event) => {
                     try {
+                        const matrix = readSpreadsheetMatrixFromArrayBuffer(event.target.result, file.name);
+                        const brokerParsed = parseBrokerMatrixToExecutions(matrix);
+                        if (brokerParsed && brokerParsed.executions.length > 0) {
+                            openBrokerImportModal(brokerParsed);
+                            importInput.value = '';
+                            return;
+                        }
+
+                        // Fallback: simple 1-row-per-trade flat spreadsheet
                         const data = new Uint8Array(event.target.result);
                         const workbook = XLSX.read(data, { type: 'array' });
                         const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
                         const json = XLSX.utils.sheet_to_json(firstSheet);
 
                         if (json && json.length) {
+                            let added = 0;
                             json.forEach(row => {
                                 const ticker = row['Stock'] || row['Ticker'] || row['Stock Name'];
                                 const buyPrice = parseFloat(row['Buy Price'] || row['Avg Buy Price'] || row['Price'] || row['Entry']);
                                 const qty = parseInt(row['Qty'] || row['Quantity'] || row['Shares'] || row['Total Quantity'], 10);
                                 if (ticker && !isNaN(buyPrice) && !isNaN(qty)) {
+                                    const sl = parseFloat(row['Stoploss'] || row['SL']) || Number((buyPrice * 0.95).toFixed(2));
                                     state.trades.unshift({
                                         id: 'tr_imp_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
                                         ticker: String(ticker).toUpperCase(),
                                         direction: row['Direction'] || 'LONG',
-                                        entryDate: row['Buy Date'] || row['Date'] || new Date().toISOString().split('T')[0],
+                                        entryDate: parseBrokerDate(row['Buy Date'] || row['Date']) || new Date().toISOString().split('T')[0],
                                         entryPrice: buyPrice,
                                         qty: qty,
                                         currentQty: qty,
-                                        stoploss: parseFloat(row['Stoploss'] || row['SL']) || (buyPrice * 0.95),
-                                        initialStoploss: parseFloat(row['Stoploss'] || row['SL']) || (buyPrice * 0.95),
+                                        stoploss: sl,
+                                        initialStoploss: sl,
                                         setup: row['Setup'] || row['Reason'] || 'Imported Trade',
                                         status: row['Status'] === 'CLOSED' || row['Sell Price'] ? 'CLOSED' : 'OPEN',
-                                        exitDate: row['Sell Date'] || '',
+                                        exitDate: parseBrokerDate(row['Sell Date']) || '',
                                         exitPrice: parseFloat(row['Sell Price']) || null,
                                         cmp: buyPrice,
                                         scaleInEntries: [],
                                         partialExits: [],
                                         mistakes: row['Mistakes'] ? [row['Mistakes']] : ['None']
                                     });
+                                    added++;
                                 }
                             });
                             saveState();
                             renderAll();
-                            showToast(`Imported ${json.length} records from ${file.name}!`, 'success');
+                            showToast(`Imported ${added} records from ${file.name}!`, 'success');
+                        } else {
+                            showToast('No valid trade rows detected in spreadsheet.', 'warning');
                         }
                     } catch (err) {
+                        console.error(err);
                         showToast('Error reading spreadsheet file.', 'error');
                     }
+                    importInput.value = '';
                 };
                 reader.readAsArrayBuffer(file);
             }
         });
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 16B. SMART BROKER TRADEBOOK PARSER & FIFO RECONSTRUCTION ENGINE
+    // ─────────────────────────────────────────────────────────────
+    let activeBrokerParsedData = null;
+    let activeBrokerReconstructed = null;
+
+    function parseBrokerDate(val) {
+        if (val === undefined || val === null || val === '') return '';
+        if (val instanceof Date && !isNaN(val.getTime())) {
+            return val.toISOString().split('T')[0];
+        }
+        const num = Number(val);
+        if (typeof val === 'number' || (!isNaN(num) && String(val).trim() !== '' && num > 25000 && num < 90000 && !/[-/:]/.test(String(val)))) {
+            const ms = Date.UTC(1899, 11, 30) + Math.round(num * 86400000);
+            return new Date(ms).toISOString().split('T')[0];
+        }
+        const s = String(val).trim();
+        const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+        if (isoMatch) {
+            return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+        }
+        const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+        if (dmyMatch) {
+            return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}-${dmyMatch[1].padStart(2, '0')}`;
+        }
+        const dt = new Date(s);
+        if (!isNaN(dt.getTime())) return dt.toISOString().split('T')[0];
+        return '';
+    }
+
+    function cleanBrokerTicker(raw) {
+        return String(raw || '')
+            .replace(/\s*\((?:BT|BF)\)\s*$/i, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toUpperCase();
+    }
+
+    function parseCsvToMatrix(csvText) {
+        const rows = [];
+        let row = [];
+        let cur = '';
+        let inQuotes = false;
+        const text = String(csvText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (inQuotes) {
+                if (ch === '"' && text[i + 1] === '"') {
+                    cur += '"';
+                    i++;
+                } else if (ch === '"') {
+                    inQuotes = false;
+                } else {
+                    cur += ch;
+                }
+            } else {
+                if (ch === '"') {
+                    inQuotes = true;
+                } else if (ch === ',') {
+                    row.push(cur);
+                    cur = '';
+                } else if (ch === '\n') {
+                    row.push(cur);
+                    rows.push(row);
+                    row = [];
+                    cur = '';
+                } else {
+                    cur += ch;
+                }
+            }
+        }
+        if (cur !== '' || row.length > 0) {
+            row.push(cur);
+            rows.push(row);
+        }
+        return rows;
+    }
+
+    function readSpreadsheetMatrixFromArrayBuffer(arrayBuffer, fileName) {
+        if (String(fileName || '').toLowerCase().endsWith('.csv') && typeof XLSX === 'undefined') {
+            const txt = new TextDecoder('utf-8').decode(new Uint8Array(arrayBuffer));
+            return parseCsvToMatrix(txt);
+        }
+        if (typeof XLSX === 'undefined') {
+            throw new Error('SheetJS (XLSX) library not loaded.');
+        }
+        const data = new Uint8Array(arrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        return XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: true, defval: '' });
+    }
+
+    function parseBrokerMatrixToExecutions(matrix) {
+        if (!Array.isArray(matrix) || matrix.length === 0) return null;
+
+        const meta = {
+            clientCode: '',
+            dateOfDownload: '',
+            startDate: '',
+            endDate: '',
+            reportedTrades: 0,
+            reportedTotalCharges: 0,
+            reportedTradeCharges: 0,
+            reportedNonTradeCharges: 0,
+            nonTradeDetails: {}
+        };
+
+        let headerIdx = -1;
+        let colMap = null;
+
+        for (let i = 0; i < matrix.length; i++) {
+            const row = (matrix[i] || []).map(c => String(c ?? '').trim());
+            const lowerRow = row.map(c => c.toLowerCase());
+
+            // Detect TradeBook Header
+            const scripCol = lowerRow.findIndex(c => c.includes('scrip/contract') || c === 'scrip' || c === 'symbol');
+            const sideCol = lowerRow.findIndex(c => c.includes('buy/sell') || c === 'type' || c === 'side');
+            const qtyCol = lowerRow.findIndex(c => c === 'quantity' || c === 'qty');
+            const dateCol = lowerRow.findIndex(c => c === 'date' || c === 'trade date');
+
+            if (scripCol !== -1 && sideCol !== -1 && qtyCol !== -1 && dateCol !== -1) {
+                headerIdx = i;
+                colMap = {
+                    scrip: scripCol,
+                    side: sideCol,
+                    buyPrice: lowerRow.findIndex(c => c.includes('buy price')),
+                    sellPrice: lowerRow.findIndex(c => c.includes('sell price')),
+                    priceFallback: lowerRow.findIndex(c => c === 'price' || c === 'trade price'),
+                    qty: qtyCol,
+                    brokerage: lowerRow.findIndex(c => c.includes('brokerage')),
+                    gst: lowerRow.findIndex(c => c === 'gst'),
+                    stt: lowerRow.findIndex(c => c === 'stt'),
+                    sebi: lowerRow.findIndex(c => c.includes('sebi')),
+                    exchangeTurnover: lowerRow.findIndex(c => c.includes('exchange turnover')),
+                    stampDuty: lowerRow.findIndex(c => c.includes('stamp duty')),
+                    otherCharges: lowerRow.findIndex(c => c.includes('other charges')),
+                    ipft: lowerRow.findIndex(c => c.includes('ipft')),
+                    orderType: lowerRow.findIndex(c => c.includes('order type')),
+                    segment: lowerRow.findIndex(c => c === 'segment'),
+                    exchange: lowerRow.findIndex(c => c === 'exchange'),
+                    orderId: lowerRow.findIndex(c => c.includes('order id')),
+                    tradeId: lowerRow.findIndex(c => c.includes('trade id')),
+                    date: dateCol
+                };
+                break;
+            }
+
+            // Parse top metadata block
+            const k = lowerRow[0] || '';
+            const v = row[1] || '';
+            if (k === 'clientcode' || k === 'client code') meta.clientCode = v;
+            else if (k === 'dateofdownload') meta.dateOfDownload = parseBrokerDate(matrix[i][1]) || v;
+            else if (k === 'startdate' && lowerRow[1] === 'enddate' && matrix[i + 1]) {
+                meta.startDate = parseBrokerDate(matrix[i + 1][0]);
+                meta.endDate = parseBrokerDate(matrix[i + 1][1]);
+            }
+            else if (k === 'total trades') meta.reportedTrades = Number(v) || 0;
+            else if (k === 'total charges') meta.reportedTotalCharges = Number(v) || 0;
+            else if (k === 'total trade charges') meta.reportedTradeCharges = Number(v) || 0;
+            else if (k === 'total non trade charges') meta.reportedNonTradeCharges = Number(v) || 0;
+            else if (['dp charges', 'interest charges', 'monthly account maintenance', 'pledge charges', 'call and trade charges', 'margin shortfall penalty'].includes(k)) {
+                const amt = Number(v) || 0;
+                if (amt > 0) meta.nonTradeDetails[row[0]] = amt;
+            }
+        }
+
+        if (headerIdx === -1 || !colMap) return null;
+
+        const executions = [];
+        for (let r = headerIdx + 1; r < matrix.length; r++) {
+            const row = matrix[r];
+            if (!row || row.length === 0) continue;
+            const rawScrip = String(row[colMap.scrip] ?? '').trim();
+            const rawSide = String(row[colMap.side] ?? '').trim();
+            if (!rawScrip || !rawSide) continue;
+
+            const side = rawSide.toLowerCase().startsWith('b') ? 'Buy' : (rawSide.toLowerCase().startsWith('s') ? 'Sell' : rawSide);
+            const qty = Math.abs(Number(row[colMap.qty]) || 0);
+            const buyP = colMap.buyPrice >= 0 ? (Number(row[colMap.buyPrice]) || 0) : 0;
+            const sellP = colMap.sellPrice >= 0 ? (Number(row[colMap.sellPrice]) || 0) : 0;
+            const fallbackP = colMap.priceFallback >= 0 ? (Number(row[colMap.priceFallback]) || 0) : 0;
+            const price = side === 'Buy' ? (buyP || fallbackP) : (sellP || fallbackP);
+
+            const numAt = (idx) => (idx >= 0 ? (Number(row[idx]) || 0) : 0);
+            const charges = numAt(colMap.brokerage) + numAt(colMap.gst) + numAt(colMap.stt) +
+                            numAt(colMap.sebi) + numAt(colMap.exchangeTurnover) + numAt(colMap.stampDuty) +
+                            numAt(colMap.otherCharges) + numAt(colMap.ipft);
+
+            const isoDate = parseBrokerDate(row[colMap.date]);
+            if (!isoDate) continue;
+
+            executions.push({
+                fileIndex: r,
+                scrip: rawScrip,
+                cleanScrip: cleanBrokerTicker(rawScrip),
+                side,
+                price,
+                qty,
+                charges,
+                orderType: colMap.orderType >= 0 ? (String(row[colMap.orderType] ?? '').trim() || 'Delivery') : 'Delivery',
+                segment: colMap.segment >= 0 ? (String(row[colMap.segment] ?? '').trim().toUpperCase() || 'CAPITAL') : 'CAPITAL',
+                exchange: colMap.exchange >= 0 ? (String(row[colMap.exchange] ?? '').trim().toUpperCase() || 'NSE') : 'NSE',
+                orderId: colMap.orderId >= 0 ? String(row[colMap.orderId] ?? '').trim() : '',
+                tradeId: colMap.tradeId >= 0 ? String(row[colMap.tradeId] ?? '').trim() : '',
+                date: isoDate
+            });
+        }
+
+        return { meta, executions };
+    }
+
+    function reconstructBrokerTrades(parsed, options = {}) {
+        const defaultSlPct = (options.defaultSlPct !== undefined && options.defaultSlPct !== null) ? Number(options.defaultSlPct) : 5;
+        const includeSegments = options.includeSegments || { delivery: true, intraday: true, futures: true };
+        const includeCharges = options.includeCharges !== false;
+        const skipPrePeriod = options.skipPrePeriod !== false;
+
+        const rawExecs = (parsed?.executions || []).map(x => ({ ...x }));
+
+        // Step 1: Separate 0-qty brokerage rows and fold charges into matching Order ID / scrip+date
+        const zeroChargeMap = new Map();
+        const nonZeroRows = [];
+        let zeroQtyCount = 0;
+
+        rawExecs.forEach(r => {
+            if (r.qty === 0) {
+                zeroQtyCount++;
+                const k = r.orderId ? `ORD:${r.orderId}` : `KEY:${r.date}|${r.cleanScrip}|${r.side}|${r.orderType}`;
+                zeroChargeMap.set(k, (zeroChargeMap.get(k) || 0) + r.charges);
+            } else {
+                nonZeroRows.push({ ...r });
+            }
+        });
+
+        nonZeroRows.forEach(r => {
+            const kOrd = r.orderId ? `ORD:${r.orderId}` : '';
+            const kKey = `KEY:${r.date}|${r.cleanScrip}|${r.side}|${r.orderType}`;
+            if (kOrd && zeroChargeMap.has(kOrd)) {
+                r.charges += zeroChargeMap.get(kOrd);
+                zeroChargeMap.delete(kOrd);
+            } else if (zeroChargeMap.has(kKey)) {
+                r.charges += zeroChargeMap.get(kKey);
+                zeroChargeMap.delete(kKey);
+            }
+        });
+
+        // Step 2: Sort chronologically (oldest date first; preserve reverse-file order within same date)
+        nonZeroRows.sort((a, b) => {
+            const dCmp = a.date.localeCompare(b.date);
+            if (dCmp !== 0) return dCmp;
+            // On same date, for Delivery keep Buy before Sell so same-day Delivery BT/sell pairs accurately
+            if (a.orderType === 'Delivery' && b.orderType === 'Delivery' && a.side !== b.side) {
+                return a.side === 'Buy' ? -1 : 1;
+            }
+            // Otherwise reverse broker export order (newest-first -> oldest-first)
+            return b.fileIndex - a.fileIndex;
+        });
+
+        // Step 3: Consolidate partial Trade IDs
+        const legs = [];
+        const legMap = new Map();
+        nonZeroRows.forEach((r, idx) => {
+            const isIntraday = r.orderType.toLowerCase().includes('intraday');
+            const key = isIntraday
+                ? `${r.date}|${r.cleanScrip}|${r.side}|${r.orderType}|${r.segment}|${r.exchange}|${r.orderId || idx}`
+                : `${r.date}|${r.cleanScrip}|${r.side}|${r.orderType}|${r.segment}|${r.exchange}`;
+
+            if (!legMap.has(key)) {
+                const leg = {
+                    date: r.date,
+                    cleanScrip: r.cleanScrip,
+                    rawScrip: r.scrip,
+                    side: r.side,
+                    orderType: r.orderType,
+                    segment: r.segment,
+                    exchange: r.exchange,
+                    qty: 0,
+                    value: 0,
+                    charges: 0,
+                    orderIds: new Set(),
+                    tradeIds: new Set()
+                };
+                legMap.set(key, leg);
+                legs.push(leg);
+            }
+            const leg = legMap.get(key);
+            leg.qty += r.qty;
+            leg.value += (r.qty * r.price);
+            leg.charges += r.charges;
+            if (r.orderId) leg.orderIds.add(r.orderId);
+            if (r.tradeId) leg.tradeIds.add(r.tradeId);
+        });
+        legs.forEach(l => {
+            l.avgPrice = l.qty > 0 ? (l.value / l.qty) : 0;
+        });
+
+        // Step 4: FIFO Position Reconstruction
+        const activeByKey = new Map();
+        const allReconstructed = [];
+        const prePeriodExits = [];
+
+        function computeDefaultSl(entryPrice, direction) {
+            if (!defaultSlPct || defaultSlPct <= 0 || !entryPrice) return 0;
+            const factor = direction === 'SHORT' ? (1 + defaultSlPct / 100) : (1 - defaultSlPct / 100);
+            return Number((entryPrice * factor).toFixed(2));
+        }
+
+        function segmentBucket(seg, oType) {
+            if (seg === 'FUTURES' || seg === 'OPTIONS' || seg === 'FNO' || seg === 'CURRENCY') return 'futures';
+            if ((oType || '').toLowerCase().includes('intraday')) return 'intraday';
+            return 'delivery';
+        }
+
+        function makeSetupLabel(bucket, seg, oType) {
+            if (bucket === 'futures') return `Futures / MCX (${oType})`;
+            if (bucket === 'intraday') return 'Intraday Equity';
+            return 'Swing Delivery';
+        }
+
+        legs.forEach(leg => {
+            const fifoKey = `${leg.cleanScrip}|${leg.segment}|${leg.orderType}`;
+            const bucket = segmentBucket(leg.segment, leg.orderType);
+            let openTrade = activeByKey.get(fifoKey);
+
+            if (leg.side === 'Buy') {
+                if (!openTrade) {
+                    const sl = computeDefaultSl(leg.avgPrice, 'LONG');
+                    openTrade = {
+                        id: 'tr_brk_' + leg.date.replace(/-/g, '') + '_' + Math.random().toString(36).substr(2, 6),
+                        ticker: leg.cleanScrip,
+                        direction: 'LONG',
+                        exchange: leg.exchange || 'NSE',
+                        timeframe: bucket === 'delivery' ? 'Daily' : 'Intraday',
+                        segment: leg.segment,
+                        orderType: leg.orderType,
+                        bucket,
+                        entryDate: leg.date,
+                        entryPrice: Number(leg.avgPrice.toFixed(2)),
+                        qty: leg.qty,
+                        currentQty: leg.qty,
+                        stoploss: sl,
+                        initialStoploss: sl,
+                        setup: makeSetupLabel(bucket, leg.segment, leg.orderType),
+                        marketRegime: 'Confirmed Uptrend',
+                        status: 'OPEN',
+                        cmp: Number(leg.avgPrice.toFixed(2)),
+                        scaleInEntries: [],
+                        partialExits: [],
+                        slHistory: [],
+                        charges: leg.charges,
+                        excludeCharges: !includeCharges,
+                        mistakes: ['None'],
+                        brokerOrderIds: Array.from(leg.orderIds),
+                        entryNotes: `Imported from Broker (${leg.exchange} ${leg.segment} ${leg.orderType})`
+                    };
+                    activeByKey.set(fifoKey, openTrade);
+                    allReconstructed.push(openTrade);
+                } else if (openTrade.direction === 'SHORT') {
+                    // Intraday SHORT cover
+                    const coverQty = Math.min(leg.qty, openTrade.currentQty);
+                    openTrade.charges = Number((openTrade.charges + leg.charges * (coverQty / leg.qty)).toFixed(2));
+                    leg.orderIds.forEach(oid => { if (!openTrade.brokerOrderIds.includes(oid)) openTrade.brokerOrderIds.push(oid); });
+                    if (coverQty < openTrade.currentQty) {
+                        openTrade.partialExits.push({
+                            date: leg.date,
+                            price: Number(leg.avgPrice.toFixed(2)),
+                            qty: coverQty,
+                            reason: 'Partial Short Cover (Broker)'
+                        });
+                        openTrade.currentQty -= coverQty;
+                    } else {
+                        openTrade.status = 'CLOSED';
+                        openTrade.currentQty = 0;
+                        openTrade.exitDate = leg.date;
+                        openTrade.exitPrice = Number(leg.avgPrice.toFixed(2));
+                        openTrade.exitReason = 'Broker Import';
+                        activeByKey.delete(fifoKey);
+                    }
+                } else {
+                    // Pyramid / Scale-In
+                    openTrade.scaleInEntries.push({
+                        date: leg.date,
+                        price: Number(leg.avgPrice.toFixed(2)),
+                        qty: leg.qty,
+                        reason: `Scale-In / Add (${leg.exchange})`
+                    });
+                    openTrade.charges = Number((openTrade.charges + leg.charges).toFixed(2));
+                    openTrade.currentQty += leg.qty;
+                    openTrade.cmp = Number(leg.avgPrice.toFixed(2));
+                    leg.orderIds.forEach(oid => { if (!openTrade.brokerOrderIds.includes(oid)) openTrade.brokerOrderIds.push(oid); });
+                }
+            } else {
+                // SELL leg
+                if (!openTrade) {
+                    if (bucket === 'intraday' || bucket === 'futures') {
+                        // Intraday SHORT entry
+                        const sl = computeDefaultSl(leg.avgPrice, 'SHORT');
+                        openTrade = {
+                            id: 'tr_brk_' + leg.date.replace(/-/g, '') + '_' + Math.random().toString(36).substr(2, 6),
+                            ticker: leg.cleanScrip,
+                            direction: 'SHORT',
+                            exchange: leg.exchange || 'NSE',
+                            timeframe: 'Intraday',
+                            segment: leg.segment,
+                            orderType: leg.orderType,
+                            bucket,
+                            entryDate: leg.date,
+                            entryPrice: Number(leg.avgPrice.toFixed(2)),
+                            qty: leg.qty,
+                            currentQty: leg.qty,
+                            stoploss: sl,
+                            initialStoploss: sl,
+                            setup: makeSetupLabel(bucket, leg.segment, leg.orderType),
+                            marketRegime: 'Confirmed Uptrend',
+                            status: 'OPEN',
+                            cmp: Number(leg.avgPrice.toFixed(2)),
+                            scaleInEntries: [],
+                            partialExits: [],
+                            slHistory: [],
+                            charges: leg.charges,
+                            excludeCharges: !includeCharges,
+                            mistakes: ['None'],
+                            brokerOrderIds: Array.from(leg.orderIds),
+                            entryNotes: `Imported Short from Broker (${leg.exchange} ${leg.segment})`
+                        };
+                        activeByKey.set(fifoKey, openTrade);
+                        allReconstructed.push(openTrade);
+                    } else {
+                        prePeriodExits.push({
+                            date: leg.date,
+                            ticker: leg.cleanScrip,
+                            qty: leg.qty,
+                            price: Number(leg.avgPrice.toFixed(2)),
+                            charges: Number(leg.charges.toFixed(2)),
+                            exchange: leg.exchange,
+                            orderIds: Array.from(leg.orderIds),
+                            note: 'Sold shares bought before statement start date'
+                        });
+                    }
+                } else if (openTrade.direction === 'SHORT') {
+                    // Add to SHORT
+                    openTrade.scaleInEntries.push({
+                        date: leg.date,
+                        price: Number(leg.avgPrice.toFixed(2)),
+                        qty: leg.qty,
+                        reason: `Short Add (${leg.exchange})`
+                    });
+                    openTrade.charges = Number((openTrade.charges + leg.charges).toFixed(2));
+                    openTrade.currentQty += leg.qty;
+                } else {
+                    // Sell against OPEN LONG
+                    const sellQty = leg.qty;
+                    if (sellQty < openTrade.currentQty) {
+                        openTrade.partialExits.push({
+                            date: leg.date,
+                            price: Number(leg.avgPrice.toFixed(2)),
+                            qty: sellQty,
+                            reason: 'Partial Booking (Broker)'
+                        });
+                        openTrade.charges = Number((openTrade.charges + leg.charges).toFixed(2));
+                        openTrade.currentQty -= sellQty;
+                        leg.orderIds.forEach(oid => { if (!openTrade.brokerOrderIds.includes(oid)) openTrade.brokerOrderIds.push(oid); });
+                    } else if (sellQty === openTrade.currentQty) {
+                        openTrade.status = 'CLOSED';
+                        openTrade.currentQty = 0;
+                        openTrade.exitDate = leg.date;
+                        openTrade.exitPrice = Number(leg.avgPrice.toFixed(2));
+                        openTrade.exitReason = 'Broker Import';
+                        openTrade.charges = Number((openTrade.charges + leg.charges).toFixed(2));
+                        leg.orderIds.forEach(oid => { if (!openTrade.brokerOrderIds.includes(oid)) openTrade.brokerOrderIds.push(oid); });
+                        activeByKey.delete(fifoKey);
+                    } else {
+                        // Excess sell (portion from pre-period holding)
+                        const closeQty = openTrade.currentQty;
+                        const excessQty = sellQty - closeQty;
+                        const proRataCloseCharges = leg.charges * (closeQty / sellQty);
+                        const proRataExcessCharges = leg.charges - proRataCloseCharges;
+                        openTrade.status = 'CLOSED';
+                        openTrade.currentQty = 0;
+                        openTrade.exitDate = leg.date;
+                        openTrade.exitPrice = Number(leg.avgPrice.toFixed(2));
+                        openTrade.exitReason = 'Broker Import';
+                        openTrade.charges = Number((openTrade.charges + proRataCloseCharges).toFixed(2));
+                        leg.orderIds.forEach(oid => { if (!openTrade.brokerOrderIds.includes(oid)) openTrade.brokerOrderIds.push(oid); });
+                        activeByKey.delete(fifoKey);
+
+                        if (bucket === 'delivery') {
+                            prePeriodExits.push({
+                                date: leg.date,
+                                ticker: leg.cleanScrip,
+                                qty: excessQty,
+                                price: Number(leg.avgPrice.toFixed(2)),
+                                charges: Number(proRataExcessCharges.toFixed(2)),
+                                exchange: leg.exchange,
+                                orderIds: Array.from(leg.orderIds),
+                                note: 'Excess sold beyond period buys (pre-period balance)'
+                            });
+                        }
+                    }
+                }
+            }
+        });
+
+        // Round charges cleanly
+        allReconstructed.forEach(t => {
+            t.charges = Number((t.charges || 0).toFixed(2));
+        });
+
+        const counts = {
+            rawExecs: rawExecs.length,
+            zeroQtyCount,
+            consolidatedLegs: legs.length,
+            deliveryClosed: allReconstructed.filter(t => t.bucket === 'delivery' && t.status === 'CLOSED').length,
+            deliveryOpen: allReconstructed.filter(t => t.bucket === 'delivery' && t.status === 'OPEN').length,
+            intradayTotal: allReconstructed.filter(t => t.bucket === 'intraday').length,
+            futuresTotal: allReconstructed.filter(t => t.bucket === 'futures').length,
+            prePeriodCount: prePeriodExits.length
+        };
+
+        const filteredTrades = allReconstructed.filter(t => {
+            if (t.bucket === 'delivery' && !includeSegments.delivery) return false;
+            if (t.bucket === 'intraday' && !includeSegments.intraday) return false;
+            if (t.bucket === 'futures' && !includeSegments.futures) return false;
+            return true;
+        });
+
+        if (!skipPrePeriod && prePeriodExits.length > 0 && includeSegments.delivery) {
+            prePeriodExits.forEach(p => {
+                filteredTrades.push({
+                    id: 'tr_brk_pre_' + p.date.replace(/-/g, '') + '_' + Math.random().toString(36).substr(2, 5),
+                    ticker: p.ticker,
+                    direction: 'LONG',
+                    exchange: p.exchange || 'NSE',
+                    timeframe: 'Daily',
+                    segment: 'CAPITAL',
+                    orderType: 'Delivery',
+                    bucket: 'delivery',
+                    entryDate: p.date,
+                    entryPrice: p.price,
+                    qty: p.qty,
+                    currentQty: 0,
+                    stoploss: 0,
+                    initialStoploss: 0,
+                    setup: 'Pre-Period Holding Exit',
+                    marketRegime: 'Confirmed Uptrend',
+                    status: 'CLOSED',
+                    exitDate: p.date,
+                    exitPrice: p.price,
+                    exitReason: 'Pre-Period Sell (Buy date before file range)',
+                    scaleInEntries: [],
+                    partialExits: [],
+                    slHistory: [],
+                    charges: p.charges,
+                    excludeCharges: !includeCharges,
+                    mistakes: ['None'],
+                    brokerOrderIds: p.orderIds,
+                    entryNotes: p.note
+                });
+            });
+        }
+
+        return {
+            trades: filteredTrades,
+            prePeriodExits,
+            counts,
+            meta: parsed.meta || {}
+        };
+    }
+
+    function openBrokerImportModal(preloadedParsed = null) {
+        const modal = document.getElementById('broker-import-modal');
+        if (!modal) return;
+        if (preloadedParsed) {
+            activeBrokerParsedData = preloadedParsed;
+            refreshBrokerPreview();
+        } else {
+            activeBrokerParsedData = null;
+            activeBrokerReconstructed = null;
+            document.getElementById('broker-preview-panel')?.classList.add('hidden');
+            document.getElementById('btn-confirm-broker-import')?.classList.add('hidden');
+            const sumEl = document.getElementById('broker-ready-summary');
+            if (sumEl) sumEl.textContent = 'Select a file (.xlsx / .csv) or paste Angel One CSV to preview trades.';
+        }
+        modal.classList.remove('hidden');
+    }
+
+    function refreshBrokerPreview() {
+        if (!activeBrokerParsedData) return;
+        const previewPanel = document.getElementById('broker-preview-panel');
+        const btnConfirm = document.getElementById('btn-confirm-broker-import');
+        const metaEl = document.getElementById('broker-meta-summary');
+        const tbody = document.getElementById('broker-preview-tbody');
+        const preBox = document.getElementById('broker-preperiod-box');
+        const readySum = document.getElementById('broker-ready-summary');
+
+        const options = {
+            defaultSlPct: parseFloat(document.getElementById('broker-default-sl-pct')?.value) ?? 5,
+            includeSegments: {
+                delivery: document.getElementById('imp-seg-delivery')?.checked !== false,
+                intraday: document.getElementById('imp-seg-intraday')?.checked !== false,
+                futures: document.getElementById('imp-seg-futures')?.checked !== false
+            },
+            includeCharges: document.getElementById('imp-include-charges')?.checked !== false,
+            skipPrePeriod: document.getElementById('imp-skip-preperiod')?.checked !== false
+        };
+
+        const res = reconstructBrokerTrades(activeBrokerParsedData, options);
+        activeBrokerReconstructed = res;
+        const { meta, counts, trades, prePeriodExits } = res;
+
+        previewPanel?.classList.remove('hidden');
+        btnConfirm?.classList.remove('hidden');
+
+        if (metaEl) {
+            metaEl.innerHTML = `
+                <div class="preview-item"><span class="preview-label">Client Code</span><span class="preview-value">${escapeHtml(meta.clientCode || 'Detected')}</span></div>
+                <div class="preview-item"><span class="preview-label">Date Range</span><span class="preview-value" style="font-size:0.84rem;">${escapeHtml(meta.startDate || '—')} to ${escapeHtml(meta.endDate || '—')}</span></div>
+                <div class="preview-item"><span class="preview-label">Raw Rows → Legs</span><span class="preview-value mono">${counts.rawExecs} → ${counts.consolidatedLegs}</span></div>
+                <div class="preview-item"><span class="preview-label">0-Qty Fee Rows Folded</span><span class="preview-value mono">${counts.zeroQtyCount}</span></div>
+                <div class="preview-item"><span class="preview-label">Trade Charges</span><span class="preview-value mono">${meta.reportedTradeCharges ? formatCurrency(meta.reportedTradeCharges) : 'Auto-summed'}</span></div>
+                <div class="preview-item"><span class="preview-label">Non-Trade Charges</span><span class="preview-value mono">${meta.reportedNonTradeCharges ? formatCurrency(meta.reportedNonTradeCharges) : '—'}</span></div>
+            `;
+        }
+
+        const elDel = document.getElementById('imp-cnt-delivery');
+        const elInt = document.getElementById('imp-cnt-intraday');
+        const elFut = document.getElementById('imp-cnt-futures');
+        const elPre = document.getElementById('imp-cnt-preperiod');
+        if (elDel) elDel.textContent = `(${counts.deliveryClosed} Closed, ${counts.deliveryOpen} Open)`;
+        if (elInt) elInt.textContent = `(${counts.intradayTotal})`;
+        if (elFut) elFut.textContent = `(${counts.futuresTotal})`;
+        if (elPre) elPre.textContent = String(counts.prePeriodCount);
+
+        if (preBox) {
+            if (prePeriodExits.length > 0) {
+                preBox.classList.remove('hidden');
+                preBox.innerHTML = `
+                    <strong>⚠️ ${prePeriodExits.length} Pre-Period Holding Exits Detected</strong> (Bought before ${escapeHtml(meta.startDate || 'period start')}):
+                    ${prePeriodExits.slice(0, 6).map(p => `${escapeHtml(p.ticker)} (${p.qty} sh on ${p.date})`).join(', ')}${prePeriodExits.length > 6 ? ' ...' : ''}.
+                `;
+            } else {
+                preBox.classList.add('hidden');
+            }
+        }
+
+        if (tbody) {
+            const sample = trades.slice(0, 40);
+            tbody.innerHTML = sample.map(t => {
+                const m = calculateTradeMetrics(t);
+                const lotsCount = 1 + (t.scaleInEntries?.length || 0);
+                const pnlVal = t.status === 'CLOSED' ? m.netRealizedProfit : 0;
+                const pnlClass = pnlVal >= 0 ? 'text-win' : 'text-loss';
+                return `
+                    <tr>
+                        <td><strong>${escapeHtml(t.ticker)}</strong> <span class="text-muted" style="font-size:0.72rem;">${escapeHtml(t.direction)}</span></td>
+                        <td style="font-size:0.76rem;">${escapeHtml(t.setup)}</td>
+                        <td><span class="tag-badge ${t.status === 'OPEN' ? 'tag-badge-direction direction-long' : ''}" style="font-size:0.7rem;">${t.status}</span></td>
+                        <td class="mono" style="font-size:0.78rem;">${t.entryDate}</td>
+                        <td class="num mono">${m.totalBoughtQty}${lotsCount > 1 ? ` <small>(${lotsCount}L)</small>` : ''}</td>
+                        <td class="num mono">₹${formatNumber(m.weightedAvgPrice)}</td>
+                        <td class="num mono">${t.stoploss ? '₹' + formatNumber(t.stoploss) : '—'}</td>
+                        <td class="num mono">${t.status === 'CLOSED' ? '₹' + formatNumber(t.exitPrice) : 'OPEN'}</td>
+                        <td class="num mono">₹${formatNumber(t.charges)}</td>
+                        <td class="num mono ${pnlClass}">${t.status === 'CLOSED' ? formatCurrency(pnlVal) : 'Open'}</td>
+                    </tr>
+                `;
+            }).join('') + (trades.length > 40 ? `<tr><td colspan="10" class="text-muted" style="text-align:center;">...and ${trades.length - 40} more reconstructed trades ready to import.</td></tr>` : '');
+        }
+
+        if (readySum) {
+            const closedCnt = trades.filter(t => t.status === 'CLOSED').length;
+            const openCnt = trades.filter(t => t.status === 'OPEN').length;
+            readySum.textContent = `Ready: ${trades.length} Journal Trades (${closedCnt} Closed, ${openCnt} Open Positions) · Default SL: ${options.defaultSlPct}%`;
+        }
+    }
+
+    function initBrokerImportModal() {
+        const modal = document.getElementById('broker-import-modal');
+        const btnX = document.getElementById('btn-broker-import-x');
+        const btnCancel = document.getElementById('btn-cancel-broker-import');
+        const btnTradesImport = document.getElementById('btn-trades-import');
+        const btnSettingsBroker = document.getElementById('btn-open-broker-import-modal');
+        const fileInput = document.getElementById('broker-file-input');
+        const pasteEl = document.getElementById('broker-csv-paste');
+        const btnParsePaste = document.getElementById('btn-parse-pasted-csv');
+        const btnConfirm = document.getElementById('btn-confirm-broker-import');
+
+        function hide() {
+            modal?.classList.add('hidden');
+        }
+
+        btnX?.addEventListener('click', hide);
+        btnCancel?.addEventListener('click', hide);
+        btnTradesImport?.addEventListener('click', () => openBrokerImportModal());
+        btnSettingsBroker?.addEventListener('click', () => openBrokerImportModal());
+
+        fileInput?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                try {
+                    const matrix = readSpreadsheetMatrixFromArrayBuffer(ev.target.result, file.name);
+                    const parsed = parseBrokerMatrixToExecutions(matrix);
+                    if (!parsed || parsed.executions.length === 0) {
+                        showToast('Could not detect Angel One / Broker TradeBook columns (Scrip/Contract, Buy/Sell, Quantity, Date).', 'error');
+                        return;
+                    }
+                    activeBrokerParsedData = parsed;
+                    refreshBrokerPreview();
+                } catch (err) {
+                    console.error(err);
+                    showToast('Failed to read file: ' + err.message, 'error');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+            fileInput.value = '';
+        });
+
+        btnParsePaste?.addEventListener('click', () => {
+            const txt = pasteEl?.value?.trim();
+            if (!txt) {
+                showToast('Please paste your Broker TradeBook CSV first.', 'warning');
+                return;
+            }
+            const matrix = parseCsvToMatrix(txt);
+            const parsed = parseBrokerMatrixToExecutions(matrix);
+            if (!parsed || parsed.executions.length === 0) {
+                showToast('Could not find TradeBook header (Scrip/Contract, Buy/Sell, Quantity, Date) in pasted CSV.', 'error');
+                return;
+            }
+            activeBrokerParsedData = parsed;
+            refreshBrokerPreview();
+        });
+
+        ['imp-seg-delivery', 'imp-seg-intraday', 'imp-seg-futures', 'broker-default-sl-pct', 'imp-include-charges', 'imp-skip-preperiod'].forEach(id => {
+            const el = document.getElementById(id);
+            el?.addEventListener('change', refreshBrokerPreview);
+            el?.addEventListener('input', refreshBrokerPreview);
+        });
+
+        btnConfirm?.addEventListener('click', () => {
+            if (!activeBrokerReconstructed || !activeBrokerReconstructed.trades) return;
+            const mode = document.getElementById('broker-import-mode')?.value || 'merge';
+            const logNonTrade = document.getElementById('imp-nontrade-ledger')?.checked === true;
+            const incoming = activeBrokerReconstructed.trades;
+
+            if (mode === 'replace') {
+                state.trades = incoming.slice();
+            } else {
+                const existingOrders = new Set();
+                const existingSigs = new Set();
+                state.trades.forEach(t => {
+                    if (Array.isArray(t.brokerOrderIds)) {
+                        t.brokerOrderIds.forEach(oid => existingOrders.add(String(oid)));
+                    }
+                    existingSigs.add(`${t.entryDate}|${t.ticker}|${t.qty}|${Number(t.entryPrice).toFixed(2)}`);
+                });
+
+                let added = 0;
+                let skippedDup = 0;
+                incoming.forEach(t => {
+                    const hasDupOrder = Array.isArray(t.brokerOrderIds) && t.brokerOrderIds.some(oid => existingOrders.has(String(oid)));
+                    const sig = `${t.entryDate}|${t.ticker}|${t.qty}|${Number(t.entryPrice).toFixed(2)}`;
+                    if (hasDupOrder || existingSigs.has(sig)) {
+                        skippedDup++;
+                        return;
+                    }
+                    state.trades.unshift(t);
+                    if (Array.isArray(t.brokerOrderIds)) t.brokerOrderIds.forEach(oid => existingOrders.add(String(oid)));
+                    existingSigs.add(sig);
+                    added++;
+                });
+
+                if (skippedDup > 0) {
+                    showToast(`Imported ${added} new trades (${skippedDup} duplicates skipped).`, 'success');
+                }
+            }
+
+            if (logNonTrade && activeBrokerReconstructed.meta?.reportedNonTradeCharges > 0) {
+                const amt = activeBrokerReconstructed.meta.reportedNonTradeCharges;
+                const endD = activeBrokerReconstructed.meta.endDate || new Date().toISOString().split('T')[0];
+                const sig = `Broker Non-Trade Charges (${activeBrokerReconstructed.meta.clientCode || 'Import'})`;
+                if (!state.capitalLedger.some(c => c.date === endD && c.desc === sig)) {
+                    state.capitalLedger.push({
+                        id: 'cap_brk_' + Date.now(),
+                        date: endD,
+                        desc: sig,
+                        amount: -Math.abs(amt)
+                    });
+                }
+            }
+
+            saveState();
+            hide();
+            renderAll();
+            if (mode === 'replace') {
+                showToast(`✅ Imported ${incoming.length} trades into your Journal!`, 'success');
+            }
+            switchTab('closed');
+        });
+    }
+
+    if (typeof window !== 'undefined') {
+        window.__swingJournalTestHooks = {
+            parseBrokerDate,
+            cleanBrokerTicker,
+            parseCsvToMatrix,
+            parseBrokerMatrixToExecutions,
+            reconstructBrokerTrades,
+            calculateTradeMetrics,
+            calculatePortfolioSummary,
+            deleteTrade,
+            getState: () => state
+        };
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -8211,6 +10135,592 @@
     }
 
     // ─────────────────────────────────────────────────────────────
+    // 17.5 CHAMPION JOURNAL VIEWS: JOURNALS, SUMMARY, FEED, DIARY
+    // ─────────────────────────────────────────────────────────────
+    let summaryPeriodMode = 'monthly';
+
+    function renderJournalsView() {
+        const grid = document.getElementById('journals-cards-grid');
+        const countPill = document.getElementById('journals-count-pill');
+        if (!grid) return;
+
+        if (countPill) countPill.textContent = `${usersList.length} Journal${usersList.length === 1 ? '' : 's'}`;
+
+        const cards = usersList.map(u => {
+            const isActive = !!(currentUser && u.id === currentUser.id);
+            const curr = (isActive ? state.settings.currency : null) || '₹';
+            const currCode = curr === '$' ? 'USD' : (curr === '€' ? 'EUR' : (curr === '£' ? 'GBP' : 'INR'));
+            return `
+                <div class="cj-journal-card ${isActive ? 'active-journal' : ''}" data-user-id="${u.id}">
+                    <div class="cj-journal-card-top">
+                        <span class="cj-journal-name">${escapeHtml(u.name)}</span>
+                        <span class="cj-curr-tag">${currCode}</span>
+                    </div>
+                    <div class="cj-journal-actions">
+                        <button type="button" class="btn btn-ghost btn-sm btn-journal-edit" data-user-id="${u.id}">Edit</button>
+                        <button type="button" class="btn ${isActive ? 'btn-primary' : 'btn-secondary'} btn-sm btn-journal-open" data-user-id="${u.id}">${isActive ? 'Open (Active)' : 'Open'}</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        grid.innerHTML = cards + `
+            <div class="cj-journal-create-card" id="btn-create-new-journal-card">
+                <span class="btn btn-secondary btn-sm">+ Create Journal</span>
+            </div>
+        `;
+
+        grid.querySelectorAll('.btn-journal-open').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const uid = e.currentTarget.getAttribute('data-user-id');
+                if (currentUser && uid === currentUser.id) {
+                    switchTab('charts');
+                } else {
+                    switchUser(uid);
+                }
+            });
+        });
+
+        grid.querySelectorAll('.btn-journal-edit').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.getElementById('btn-user-profile')?.click();
+            });
+        });
+
+        document.getElementById('btn-create-new-journal-card')?.addEventListener('click', () => {
+            document.getElementById('btn-user-profile')?.click();
+        });
+    }
+
+    function getPeriodKeyAndLabel(dateStr, mode) {
+        if (!dateStr || dateStr.length < 7) return null;
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return null;
+        const yr = d.getFullYear();
+        const mo = d.getMonth();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        if (mode === 'yearly') {
+            return { key: `${yr}`, label: `${yr}` };
+        }
+        if (mode === 'quarterly') {
+            const q = Math.floor(mo / 3) + 1;
+            return { key: `${yr}-Q${q}`, label: `Q${q} ${yr}` };
+        }
+        const mm = String(mo + 1).padStart(2, '0');
+        return { key: `${yr}-${mm}`, label: `${months[mo]} ${yr}` };
+    }
+
+    function renderSummaryMatrix() {
+        const thead = document.getElementById('summary-matrix-thead');
+        const tbody = document.getElementById('summary-matrix-tbody');
+        const cardsEl = document.getElementById('summary-cards-container');
+        if (!thead || !tbody) return;
+
+        const dirFilter = document.getElementById('summary-filter-select')?.value || 'all';
+        let trades = [...state.trades];
+        if (dirFilter === 'long') trades = trades.filter(t => t.direction !== 'SHORT');
+        if (dirFilter === 'short') trades = trades.filter(t => t.direction === 'SHORT');
+
+        const buckets = {};
+        trades.forEach(t => {
+            const entryInfo = getPeriodKeyAndLabel(t.entryDate, summaryPeriodMode);
+            if (entryInfo) {
+                if (!buckets[entryInfo.key]) buckets[entryInfo.key] = { label: entryInfo.label, entered: [], closed: [] };
+                buckets[entryInfo.key].entered.push(t);
+            }
+            if (t.status === 'CLOSED') {
+                const closeInfo = getPeriodKeyAndLabel(t.exitDate || t.entryDate, summaryPeriodMode);
+                if (closeInfo) {
+                    if (!buckets[closeInfo.key]) buckets[closeInfo.key] = { label: closeInfo.label, entered: [], closed: [] };
+                    buckets[closeInfo.key].closed.push(t);
+                }
+            }
+        });
+
+        const keys = Object.keys(buckets).sort((a, b) => b.localeCompare(a));
+        if (keys.length === 0) {
+            thead.innerHTML = '<tr><th>Metric</th><th class="num">No Trades Yet</th></tr>';
+            tbody.innerHTML = '<tr><td colspan="2" class="text-muted" style="text-align:center; padding:24px;">Log trades to generate Monthly / Quarterly / Yearly summary matrix.</td></tr>';
+            if (cardsEl) cardsEl.innerHTML = '<div class="empty-state"><p>No trades logged yet.</p></div>';
+            return;
+        }
+
+        const statsByKey = {};
+        keys.forEach(k => {
+            const b = buckets[k];
+            const enteredCount = b.entered.length;
+            const openCount = b.entered.filter(t => t.status === 'OPEN').length;
+            const closedList = b.closed;
+            const closedCount = closedList.length;
+            const winners = closedList.filter(t => calculateTradeMetrics(t).netRealizedProfit > 0);
+            const losers = closedList.filter(t => calculateTradeMetrics(t).netRealizedProfit < 0);
+            const breakeven = closedList.filter(t => calculateTradeMetrics(t).netRealizedProfit === 0);
+            const wlTotal = winners.length + losers.length;
+            const winRate = wlTotal > 0 ? (winners.length / wlTotal) * 100 : 0;
+
+            const sumR = (arr) => arr.reduce((s, t) => s + calculateTradeMetrics(t).finalR, 0);
+            const sumAmt = (arr) => arr.reduce((s, t) => s + calculateTradeMetrics(t).netRealizedProfit, 0);
+            const avgR = (arr) => arr.length ? sumR(arr) / arr.length : 0;
+            const avgAmt = (arr) => arr.length ? sumAmt(arr) / arr.length : 0;
+
+            const avgRLoss = avgR(losers);
+            const avgRGain = avgR(winners);
+            const rArr = avgRLoss !== 0 ? Math.abs(avgRGain / avgRLoss) : avgRGain;
+            const rExp = closedCount > 0 ? sumR(closedList) / closedCount : 0;
+            const totalR = sumR(closedList);
+
+            const avgLoss = avgAmt(losers);
+            const avgGain = avgAmt(winners);
+            const amtArr = avgLoss !== 0 ? Math.abs(avgGain / avgLoss) : 0;
+            const avgRisk = closedCount > 0 ? closedList.reduce((s, t) => s + (calculateTradeMetrics(t).initialRiskAmount || 0), 0) / closedCount : 0;
+            const amtExp = closedCount > 0 ? sumAmt(closedList) / closedCount : 0;
+            const totalCloseProfit = sumAmt(closedList);
+            const totalEntryProfit = b.entered.reduce((s, t) => {
+                const m = calculateTradeMetrics(t);
+                return s + (t.status === 'CLOSED' ? m.netRealizedProfit : 0);
+            }, 0);
+
+            const avgHoldWin = winners.length ? winners.reduce((s, t) => s + calculateTradeMetrics(t).daysHeld, 0) / winners.length : 0;
+            const avgHoldLoss = losers.length ? losers.reduce((s, t) => s + calculateTradeMetrics(t).daysHeld, 0) / losers.length : 0;
+            const avgHoldAll = closedCount ? closedList.reduce((s, t) => s + calculateTradeMetrics(t).daysHeld, 0) / closedCount : 0;
+
+            statsByKey[k] = {
+                label: b.label, enteredCount, openCount, closedCount, beCount: breakeven.length,
+                wlTotal, winCount: winners.length, lossCount: losers.length, winRate,
+                avgRLoss, avgRGain, rArr, rExp, totalR,
+                avgLoss, avgGain, amtArr, avgRisk, amtExp,
+                totalEntryProfit, totalCloseProfit, avgHoldWin, avgHoldLoss, avgHoldAll
+            };
+        });
+
+        thead.innerHTML = `<tr><th class="sticky-col">Metric</th>${keys.map(k => `<th class="num">${statsByKey[k].label}</th>`).join('')}</tr>`;
+
+        const rowDef = (label, fn, cls = '', band = false) => {
+            if (band) {
+                return `<tr class="cj-matrix-section ${cls}"><td class="sticky-col">${label}</td>${keys.map(() => '<td></td>').join('')}</tr>`;
+            }
+            return `<tr><td class="sticky-col ${cls}">${label}</td>${keys.map(k => {
+                const val = fn(statsByKey[k]);
+                return `<td class="num ${cls}">${val}</td>`;
+            }).join('')}</tr>`;
+        };
+
+        tbody.innerHTML = [
+            rowDef('Trade Count', null, '', true),
+            rowDef('Trades Entered', s => s.enteredCount),
+            rowDef('Open Till Date', s => s.openCount),
+            rowDef('Trades Closed', s => s.closedCount),
+            rowDef('Breakeven', s => s.beCount),
+            rowDef('Winners', s => s.winCount, 'text-win'),
+            rowDef('Losers', s => s.lossCount, 'text-loss'),
+            rowDef('Win Rate', s => `<strong>${s.winRate.toFixed(2)}%</strong>`),
+            rowDef('R Based Expectancy', null, 'blue-band', true),
+            rowDef('Avg R Loss (Losers)', s => s.avgRLoss.toFixed(2), 'text-loss'),
+            rowDef('Avg R Gain (Winners)', s => s.avgRGain.toFixed(2), 'text-win'),
+            rowDef('ARR (R)', s => `<strong>${s.rArr.toFixed(2)}</strong>`),
+            rowDef('Expectancy (R)', s => s.rExp.toFixed(2)),
+            rowDef('Total R Gained', s => `<strong class="${s.totalR >= 0 ? 'text-win' : 'text-loss'}">${s.totalR.toFixed(2)}R</strong>`),
+            rowDef('Amount Based Expectancy', null, 'blue-band', true),
+            rowDef('Avg Loss (Losers)', s => formatNumber(s.avgLoss, 0), 'text-loss'),
+            rowDef('Avg Gain (Winners)', s => formatNumber(s.avgGain, 0), 'text-win'),
+            rowDef('Avg Risk Per Trade', s => formatNumber(s.avgRisk, 0)),
+            rowDef('Expectancy (₹)', s => `<strong>${formatNumber(s.amtExp, 0)}</strong>`),
+            rowDef('Profit & Holding Period', null, 'amber-band', true),
+            rowDef('Total Profit (By Entry Date)', s => formatNumber(s.totalEntryProfit, 0)),
+            rowDef('Total Profit (By Close Date)', s => `<strong class="${s.totalCloseProfit >= 0 ? 'text-win' : 'text-loss'}">${formatNumber(s.totalCloseProfit, 0)}</strong>`),
+            rowDef('Avg Holding Period (Winners)', s => `${Math.round(s.avgHoldWin)} Days`, 'text-win'),
+            rowDef('Avg Holding Period (Losers)', s => `${Math.round(s.avgHoldLoss)} Days`, 'text-loss'),
+            rowDef('Avg Holding Period (All)', s => `${Math.round(s.avgHoldAll)} Days`)
+        ].join('');
+
+        if (cardsEl) {
+            cardsEl.innerHTML = keys.map(k => {
+                const s = statsByKey[k];
+                const pnlClass = s.totalCloseProfit >= 0 ? 'pnl-win' : 'pnl-loss';
+                return `
+                    <div class="mobile-trade-card">
+                        <div class="mob-card-header">
+                            <span class="mob-card-ticker">${s.label}</span>
+                            <span class="badge" style="background:var(--bg-elevated); color:var(--text-main);">${s.winRate.toFixed(1)}% Win Rate</span>
+                        </div>
+                        <div class="mob-card-grid">
+                            <div class="mob-grid-item"><span class="mob-grid-label">Entered</span><span class="mob-grid-value mono">${s.enteredCount}</span></div>
+                            <div class="mob-grid-item"><span class="mob-grid-label">Closed</span><span class="mob-grid-value mono">${s.closedCount}</span></div>
+                            <div class="mob-grid-item"><span class="mob-grid-label">Open</span><span class="mob-grid-value mono">${s.openCount}</span></div>
+                            <div class="mob-grid-item"><span class="mob-grid-label">Win / Loss</span><span class="mob-grid-value mono">${s.winCount}W / ${s.lossCount}L</span></div>
+                            <div class="mob-grid-item"><span class="mob-grid-label">Expectancy</span><span class="mob-grid-value mono">${s.rExp.toFixed(2)}R</span></div>
+                            <div class="mob-grid-item"><span class="mob-grid-label">Avg Hold</span><span class="mob-grid-value mono">${Math.round(s.avgHoldAll)}d</span></div>
+                        </div>
+                        <div class="mob-card-pnl-strip ${pnlClass}">
+                            <span>Closed P&amp;L: ${formatCurrency(s.totalCloseProfit)}</span>
+                            <span>${s.totalR >= 0 ? '+' : ''}${s.totalR.toFixed(2)}R</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    }
+
+    function renderActivityFeed() {
+        const container = document.getElementById('feed-events-list');
+        if (!container) return;
+
+        const checkedTypes = new Set();
+        document.querySelectorAll('#feed-event-filters input[type="checkbox"]:checked').forEach(cb => {
+            checkedTypes.add(cb.value);
+        });
+
+        const events = [];
+        const userName = currentUser ? currentUser.name : 'Trader';
+
+        state.trades.forEach(t => {
+            if (t.entryDate) {
+                events.push({
+                    type: 'open',
+                    date: t.entryDate,
+                    sortTs: new Date(t.entryDate).getTime() || 0,
+                    icon: '⇄',
+                    title: `New Order for ${t.ticker}`,
+                    meta: `${t.entryDate} · ${userName}`,
+                    details: `Quantity: <strong>${t.qty}</strong> &nbsp; Price: <strong>₹${formatNumber(t.entryPrice)}</strong> &nbsp; Stoploss: <strong>₹${formatNumber(t.initialStoploss || t.stoploss)}</strong>`,
+                    tradeId: t.id
+                });
+            }
+
+            if (Array.isArray(t.scaleInEntries)) {
+                t.scaleInEntries.forEach(sc => {
+                    events.push({
+                        type: 'pyramid',
+                        date: sc.date || t.entryDate,
+                        sortTs: (new Date(sc.date || t.entryDate).getTime() || 0) + 1000,
+                        icon: '^',
+                        title: `New Pyramid Order for ${t.ticker}`,
+                        meta: `${sc.date || t.entryDate} · ${userName}`,
+                        details: `Quantity: <strong>${sc.qty}</strong> &nbsp; Price: <strong>₹${formatNumber(sc.price)}</strong>`,
+                        tradeId: t.id
+                    });
+                });
+            }
+
+            if (Array.isArray(t.slHistory)) {
+                t.slHistory.forEach(sh => {
+                    events.push({
+                        type: 'sl',
+                        date: sh.date || t.entryDate,
+                        sortTs: (new Date(sh.date || t.entryDate).getTime() || 0) + 1500,
+                        icon: '🛡️',
+                        title: `Stoploss Shifted for ${t.ticker}`,
+                        meta: `${sh.date || t.entryDate} · ${userName}`,
+                        details: `Old SL: ₹${formatNumber(sh.oldSl)} → <strong class="text-win">New SL: ₹${formatNumber(sh.newSl)}</strong>${sh.reason ? ` &nbsp;(${escapeHtml(sh.reason)})` : ''}`,
+                        tradeId: t.id
+                    });
+                });
+            }
+
+            if (Array.isArray(t.partialExits)) {
+                t.partialExits.forEach(pe => {
+                    events.push({
+                        type: 'trim',
+                        date: pe.date || t.entryDate,
+                        sortTs: (new Date(pe.date || t.entryDate).getTime() || 0) + 2000,
+                        icon: '✂️',
+                        title: `Partial Exit Order for ${t.ticker}`,
+                        meta: `${pe.date || t.entryDate} · ${userName}`,
+                        details: `Quantity: <strong>${pe.qty}</strong> &nbsp; Exit Price: <strong>₹${formatNumber(pe.price)}</strong>`,
+                        tradeId: t.id
+                    });
+                });
+            }
+
+            if (t.status === 'CLOSED' && t.exitDate) {
+                const m = calculateTradeMetrics(t);
+                events.push({
+                    type: 'exit',
+                    date: t.exitDate,
+                    sortTs: (new Date(t.exitDate).getTime() || 0) + 3000,
+                    icon: '↙',
+                    title: `New Close Order for ${t.ticker}`,
+                    meta: `${t.exitDate} · ${userName}`,
+                    details: `Exit Price: <strong>₹${formatNumber(t.exitPrice)}</strong> &nbsp; Net P&amp;L: <strong class="${m.netRealizedProfit >= 0 ? 'text-win' : 'text-loss'}">${formatCurrency(m.netRealizedProfit)} (${formatR(m.finalR)})</strong>`,
+                    tradeId: t.id
+                });
+            }
+
+            if (t.entryNotes || t.postMortemNotes) {
+                events.push({
+                    type: 'note',
+                    date: t.exitDate || t.entryDate,
+                    sortTs: (new Date(t.exitDate || t.entryDate).getTime() || 0) + 500,
+                    icon: '📝',
+                    title: `Trade Note for ${t.ticker}`,
+                    meta: `${t.exitDate || t.entryDate} · ${userName}`,
+                    details: escapeHtml(t.postMortemNotes || t.entryNotes),
+                    tradeId: t.id
+                });
+            }
+
+            if ((Array.isArray(t.entryImages) && t.entryImages.length) || (Array.isArray(t.closeImages) && t.closeImages.length)) {
+                events.push({
+                    type: 'chart',
+                    date: t.entryDate,
+                    sortTs: (new Date(t.entryDate).getTime() || 0) + 200,
+                    icon: '📷',
+                    title: `Chart Attached for ${t.ticker}`,
+                    meta: `${t.entryDate} · ${userName}`,
+                    details: `${(t.entryImages?.length || 0) + (t.closeImages?.length || 0)} screenshot(s) linked`,
+                    tradeId: t.id
+                });
+            }
+        });
+
+        const visible = events
+            .filter(ev => checkedTypes.has(ev.type))
+            .sort((a, b) => b.sortTs - a.sortTs);
+
+        if (visible.length === 0) {
+            container.innerHTML = '<div class="empty-state"><p>No activity feed events match the selected filters.</p></div>';
+            return;
+        }
+
+        container.innerHTML = visible.map(ev => `
+            <div class="cj-feed-card">
+                <div class="cj-feed-card-title"><span>${ev.icon}</span> <span>${escapeHtml(ev.title)}</span></div>
+                <div class="cj-feed-card-meta">${escapeHtml(ev.meta)}</div>
+                <div class="cj-feed-card-details">${ev.details}</div>
+                <div class="cj-feed-card-actions">
+                    <button type="button" class="btn btn-secondary btn-xs btn-feed-view-trade" data-id="${ev.tradeId}">View Details</button>
+                </div>
+            </div>
+        `).join('');
+
+        container.querySelectorAll('.btn-feed-view-trade').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                openTradeDetailsModal(e.currentTarget.getAttribute('data-id'));
+            });
+        });
+    }
+
+    function renderDiaryView() {
+        const tbody = document.getElementById('diary-metrics-tbody');
+        const cardsEl = document.getElementById('diary-metrics-cards');
+        const notesListEl = document.getElementById('diary-notes-list');
+
+        // Gather unique dates from trades
+        const daySet = new Set();
+        state.trades.forEach(t => {
+            if (t.entryDate) daySet.add(t.entryDate);
+            if (t.exitDate) daySet.add(t.exitDate);
+        });
+        const sortedDays = Array.from(daySet).sort((a, b) => b.localeCompare(a));
+
+        if (tbody) {
+            if (sortedDays.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="10" class="text-muted" style="text-align:center; padding:24px;">No trading dates recorded yet.</td></tr>';
+                if (cardsEl) cardsEl.innerHTML = '';
+            } else {
+                const dayRows = sortedDays.map(dateStr => {
+                    const newTrades = state.trades.filter(t => t.entryDate === dateStr);
+                    const closedOnDay = state.trades.filter(t => t.status === 'CLOSED' && t.exitDate === dateStr);
+                    const openAsOfDay = state.trades.filter(t => t.entryDate <= dateStr && (t.status === 'OPEN' || (t.exitDate && t.exitDate > dateStr)));
+
+                    let entryR = 0, entryProfit = 0;
+                    newTrades.forEach(t => {
+                        const m = calculateTradeMetrics(t);
+                        if (t.status === 'CLOSED') {
+                            entryR += m.finalR;
+                            entryProfit += m.netRealizedProfit;
+                        }
+                    });
+
+                    let closedR = 0, closedNet = 0;
+                    closedOnDay.forEach(t => {
+                        const m = calculateTradeMetrics(t);
+                        closedR += m.finalR;
+                        closedNet += m.netRealizedProfit;
+                    });
+
+                    let dayExposure = 0, dayOpenRisk = 0;
+                    openAsOfDay.forEach(t => {
+                        const m = calculateTradeMetrics(t);
+                        dayExposure += (t.status === 'OPEN' ? m.remainingCost : m.totalCost);
+                        dayOpenRisk += (t.status === 'OPEN' ? m.openRiskAmount : m.initialRiskAmount);
+                    });
+
+                    return {
+                        dateStr,
+                        newCount: newTrades.length,
+                        openCount: openAsOfDay.length,
+                        closedCount: closedOnDay.length,
+                        entryR,
+                        entryProfit,
+                        dayExposure,
+                        dayOpenRisk,
+                        closedR,
+                        closedNet
+                    };
+                });
+
+                tbody.innerHTML = dayRows.map(r => `
+                    <tr>
+                        <td class="sticky-col"><strong>${r.dateStr}</strong></td>
+                        <td class="num">${r.newCount}</td>
+                        <td class="num">${r.openCount}</td>
+                        <td class="num">${r.closedCount}</td>
+                        <td class="num">${r.entryR.toFixed(1)}R</td>
+                        <td class="num ${r.entryProfit > 0 ? 'text-win' : (r.entryProfit < 0 ? 'text-loss' : '')}">${formatNumber(r.entryProfit, 0)}</td>
+                        <td class="num">${formatNumber(r.dayExposure, 0)}</td>
+                        <td class="num">-${formatNumber(r.dayOpenRisk, 0)}</td>
+                        <td class="num">${r.closedR.toFixed(1)}R</td>
+                        <td class="num ${r.closedNet > 0 ? 'text-win' : (r.closedNet < 0 ? 'text-loss' : '')}"><strong>${formatNumber(r.closedNet, 0)}</strong></td>
+                    </tr>
+                `).join('');
+
+                if (cardsEl) {
+                    cardsEl.innerHTML = dayRows.map(r => `
+                        <div class="mobile-trade-card">
+                            <div class="mob-card-header">
+                                <span class="mob-card-ticker">${r.dateStr}</span>
+                                <span class="badge" style="background:var(--bg-elevated); color:var(--text-main);">${r.newCount} New · ${r.closedCount} Closed</span>
+                            </div>
+                            <div class="mob-card-grid">
+                                <div class="mob-grid-item"><span class="mob-grid-label">Open Positions</span><span class="mob-grid-value mono">${r.openCount}</span></div>
+                                <div class="mob-grid-item"><span class="mob-grid-label">Exposure</span><span class="mob-grid-value mono">${formatNumber(r.dayExposure, 0)}</span></div>
+                                <div class="mob-grid-item"><span class="mob-grid-label">Open Risk</span><span class="mob-grid-value mono">-${formatNumber(r.dayOpenRisk, 0)}</span></div>
+                            </div>
+                            <div class="mob-card-pnl-strip ${r.closedNet >= 0 ? 'pnl-win' : 'pnl-loss'}">
+                                <span>Closed Net P&amp;L: ${formatCurrency(r.closedNet)}</span>
+                                <span>${r.closedR.toFixed(1)}R</span>
+                            </div>
+                        </div>
+                    `).join('');
+                }
+            }
+        }
+
+        if (notesListEl) {
+            const notes = Array.isArray(state.diaryNotes) ? [...state.diaryNotes].sort((a, b) => (b.date || '').localeCompare(a.date || '')) : [];
+            if (notes.length === 0) {
+                notesListEl.innerHTML = '<div class="empty-state"><p>No diary notes yet. Add today\'s observation above!</p></div>';
+            } else {
+                notesListEl.innerHTML = notes.map(n => `
+                    <div class="cj-note-card">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong>${escapeHtml(n.date || '—')}</strong>
+                            <button type="button" class="btn btn-ghost btn-xs btn-del-diary-note" data-id="${n.id}" style="color:var(--loss-color);">🗑️ Delete</button>
+                        </div>
+                        <p style="font-size:0.88rem; color:var(--text-main); white-space:pre-wrap;">${escapeHtml(n.text)}</p>
+                    </div>
+                `).join('');
+
+                notesListEl.querySelectorAll('.btn-del-diary-note').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const nid = e.currentTarget.getAttribute('data-id');
+                        state.diaryNotes = (state.diaryNotes || []).filter(x => x.id !== nid);
+                        saveState();
+                        renderDiaryView();
+                        showToast('Note deleted.', 'info');
+                    });
+                });
+            }
+        }
+    }
+
+    function initChampionViewsControls() {
+        // Tools Dropdown
+        const btnTools = document.getElementById('btn-tools-menu');
+        const menuTools = document.getElementById('cj-tools-menu');
+        btnTools?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            menuTools?.classList.toggle('hidden');
+        });
+        document.addEventListener('click', (e) => {
+            if (menuTools && !menuTools.contains(e.target) && e.target !== btnTools) {
+                menuTools.classList.add('hidden');
+            }
+        });
+        document.querySelector('.cj-brand-btn')?.addEventListener('click', () => {
+            switchTab('journals');
+        });
+
+        // Dashboard Range Pills
+        const customDatesBox = document.getElementById('dash-custom-dates');
+        document.querySelectorAll('#dash-range-pills .cj-seg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('#dash-range-pills .cj-seg-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                dashRange = btn.getAttribute('data-range') || 'all';
+                if (customDatesBox) customDatesBox.classList.toggle('hidden', dashRange !== 'custom');
+                renderAnalyticsCharts();
+            });
+        });
+        ['dash-date-from', 'dash-date-to', 'dash-rr-mode'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', () => renderAnalyticsCharts());
+        });
+
+        // Trades View Controls
+        document.getElementById('trades-status-filter')?.addEventListener('change', () => renderClosedTrades());
+        document.getElementById('btn-sort-trades')?.addEventListener('click', () => {
+            tradesSortAsc = !tradesSortAsc;
+            renderClosedTrades();
+        });
+        document.getElementById('btn-toggle-more-filters')?.addEventListener('click', () => {
+            document.getElementById('extra-trades-filters')?.classList.toggle('hidden');
+        });
+        document.getElementById('btn-trades-export')?.addEventListener('click', () => {
+            document.getElementById('btn-export-xlsx')?.click();
+        });
+
+        // Summary Period Tabs
+        document.querySelectorAll('#summary-period-tabs .cj-seg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('#summary-period-tabs .cj-seg-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                summaryPeriodMode = btn.getAttribute('data-period') || 'monthly';
+                renderSummaryMatrix();
+            });
+        });
+        document.getElementById('summary-filter-select')?.addEventListener('change', () => renderSummaryMatrix());
+
+        // Feed Event Filter Checkboxes
+        document.querySelectorAll('#feed-event-filters input[type="checkbox"]').forEach(cb => {
+            cb.addEventListener('change', () => renderActivityFeed());
+        });
+
+        // Diary Subtabs & Note Save
+        const noteDateEl = document.getElementById('diary-note-date');
+        if (noteDateEl) noteDateEl.value = new Date().toISOString().split('T')[0];
+
+        document.querySelectorAll('#diary-subtabs .cj-seg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('#diary-subtabs .cj-seg-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const target = btn.getAttribute('data-diary');
+                document.querySelectorAll('.diary-subview').forEach(v => v.classList.add('hidden'));
+                document.getElementById(`diary-view-${target}`)?.classList.remove('hidden');
+                if (target === 'calendar') {
+                    setTimeout(() => renderCalendarHeatmap(state.trades.filter(t => t.status === 'CLOSED')), 30);
+                }
+            });
+        });
+
+        document.getElementById('btn-save-diary-note')?.addEventListener('click', () => {
+            const dateVal = document.getElementById('diary-note-date')?.value || new Date().toISOString().split('T')[0];
+            const textEl = document.getElementById('diary-note-text');
+            const textVal = (textEl?.value || '').trim();
+            if (!textVal) {
+                showToast('Please write a note first.', 'warning');
+                return;
+            }
+            if (!Array.isArray(state.diaryNotes)) state.diaryNotes = [];
+            state.diaryNotes.unshift({ id: 'note_' + Date.now(), date: dateVal, text: textVal });
+            if (textEl) textEl.value = '';
+            saveState();
+            renderDiaryView();
+            showToast('Diary note saved!', 'success');
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // 18. APP ROUTER & MOBILE NAVIGATION CONTROLLER
     // ─────────────────────────────────────────────────────────────
     function switchTab(tabId) {
@@ -8218,17 +10728,32 @@
             btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
         });
 
+        const primaryMobTabs = ['charts', 'closed', 'open', 'diary'];
         document.querySelectorAll('.mob-nav-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+            if (btn.id === 'btn-mob-more') {
+                btn.classList.toggle('active', !primaryMobTabs.includes(tabId));
+            } else {
+                btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+            }
+        });
+
+        document.querySelectorAll('.mob-more-tile').forEach(tile => {
+            tile.classList.toggle('active', tile.getAttribute('data-tab') === tabId);
         });
 
         document.querySelectorAll('.tab-content').forEach(content => {
             content.classList.toggle('active', content.id === `content-${tabId}`);
         });
 
+        document.getElementById('cj-tools-menu')?.classList.add('hidden');
+
+        if (tabId === 'journals') renderJournalsView();
         if (tabId === 'charts' || tabId === 'closed') {
             setTimeout(() => renderAnalyticsCharts(), 50);
         }
+        if (tabId === 'summary') renderSummaryMatrix();
+        if (tabId === 'feed') renderActivityFeed();
+        if (tabId === 'diary') renderDiaryView();
         if (tabId === 'shwas') {
             setTimeout(() => renderMarketShwas(), 50);
         }
@@ -8244,10 +10769,28 @@
     }
 
     function initTabs() {
-        document.querySelectorAll('.tab-btn, .mob-nav-btn').forEach(btn => {
+        const moreSheet = document.getElementById('mobile-more-sheet');
+        const btnMobMore = document.getElementById('btn-mob-more');
+        const btnCloseMore = document.getElementById('btn-close-mob-more');
+        const moreBackdrop = document.getElementById('mobile-more-backdrop');
+
+        function closeMoreSheet() {
+            moreSheet?.classList.add('hidden');
+        }
+
+        btnMobMore?.addEventListener('click', () => {
+            moreSheet?.classList.toggle('hidden');
+        });
+        btnCloseMore?.addEventListener('click', closeMoreSheet);
+        moreBackdrop?.addEventListener('click', closeMoreSheet);
+
+        document.querySelectorAll('.tab-btn, .mob-nav-btn[data-tab], .mob-more-tile[data-tab]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const tabId = btn.getAttribute('data-tab');
-                if (tabId) switchTab(tabId);
+                if (tabId) {
+                    switchTab(tabId);
+                    closeMoreSheet();
+                }
             });
         });
     }
@@ -8304,10 +10847,15 @@
     // 19. MASTER RENDER & INITIALIZATION
     // ─────────────────────────────────────────────────────────────
     function renderAll() {
+        if (!currentUser) return;
         renderSummaryBar();
+        renderJournalsView();
         renderOpenTrades();
         renderClosedTrades();
         renderAnalyticsCharts();
+        renderSummaryMatrix();
+        renderActivityFeed();
+        renderDiaryView();
         renderCapitalLedger();
         renderMarketShwas();
         renderEntryAccessBanner();
@@ -8320,12 +10868,11 @@
     async function init() {
         await initIndexedDB();
         loadUsersSystem();
-        loadState();
         initAuthSystem();
         initThemeAndFontControls();
         initTabs();
+        initChampionViewsControls();
         initViewModeToggles();
-        initRealtimeCloudSync();
         initCloudSyncModal();
         initTradeEntry();
         initCalculators();
@@ -8333,9 +10880,11 @@
         initEditTradeModal();
         initEditClosedTradeModal();
         initScaleInModal();
+        initShiftSlModal();
         initCloseModal();
         initPartialExitModal();
         initTradeDossierModal();
+        initBrokerImportModal();
         initCapitalModal();
         initSettings();
         initLiveCMPControls();
@@ -8370,14 +10919,20 @@
         const entryDateEl = document.getElementById('entry-buy-date');
         if (entryDateEl) entryDateEl.value = new Date().toISOString().split('T')[0];
 
-        checkAdminPrivileges();
-        renderEntryAccessBanner();
-        renderAll();
-
-        // Check if user was previously logged out
-        const isLoggedOut = localStorage.getItem('swing_journal_is_logged_out_v1') === 'true';
-        if (isLoggedOut) {
+        // Strict Authenticated Session Gate:
+        // If user is not authenticated with valid session, lock the app and show Login portal
+        if (!currentUser) {
+            document.body.classList.add('user-unauthenticated');
+            updateUserProfileHeader();
             showAuthPortal('login');
+        } else {
+            document.body.classList.remove('user-unauthenticated');
+            hideAuthPortal();
+            loadState();
+            initRealtimeCloudSync();
+            checkAdminPrivileges();
+            renderEntryAccessBanner();
+            renderAll();
         }
     }
 
