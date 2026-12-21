@@ -74,6 +74,7 @@
     const USERS_STORAGE_KEY = 'swing_journal_users_v2';
     const CURRENT_USER_KEY = 'swing_journal_active_user_id_v2';
     const AUTH_SESSION_KEY = 'swing_journal_auth_session_user_v1';
+    const AUTH_STRICT_FLAG_KEY = 'swing_journal_strict_auth_v2';
     const GLOBAL_ENTRY_ACCESS_KEY = 'swing_journal_global_entry_access_v1';
     const LOGGED_OUT_KEY = 'swing_journal_is_logged_out_v1';
 
@@ -129,8 +130,11 @@
             if (!Array.isArray(usersList) || usersList.length === 0) {
                 usersList = [...DEFAULT_USERS];
             } else {
-                // 1. Ensure Master Admin account exists with exact credentials
-                let admin = usersList.find(u => u.id === MASTER_ADMIN_ID || u.role === 'admin');
+                // 1. Ensure Master Admin account exists cleanly with exact credentials (no corruption)
+                let admin = usersList.find(u => u.id === MASTER_ADMIN_ID);
+                if (!admin) {
+                    admin = usersList.find(u => u.role === 'admin');
+                }
                 if (!admin) {
                     usersList.unshift({
                         id: MASTER_ADMIN_ID,
@@ -143,10 +147,20 @@
                     });
                 } else {
                     admin.id = MASTER_ADMIN_ID;
+                    admin.name = admin.name || 'Master Admin';
                     admin.password = MASTER_ADMIN_PW;
                     admin.role = 'admin';
                     if (admin.entryAccess === undefined) admin.entryAccess = true;
                 }
+                // Deduplicate any stale extra admin rows pointing to same ID
+                let seenAdmin = false;
+                usersList = usersList.filter(u => {
+                    if (u.id === MASTER_ADMIN_ID) {
+                        if (seenAdmin) return false;
+                        seenAdmin = true;
+                    }
+                    return true;
+                });
 
                 // 2. Ensure Ganesh account exists with password strictly set to 1234
                 let ganesh = usersList.find(u => u.id === 'usr_ganesh' || (u.name && u.name.toLowerCase() === 'ganesh'));
@@ -183,10 +197,17 @@
                     }
                 });
             }
-            saveUsersList();
+            saveUsersList(false);
 
-            // 4. Authenticated Session Check (Strict: No auto-login without active session)
-            const sessionUserId = localStorage.getItem(AUTH_SESSION_KEY) || sessionStorage.getItem(AUTH_SESSION_KEY);
+            // One-time cleanup of legacy auto-login sessions so Ganesh never auto-logins uninvited
+            if (!localStorage.getItem(AUTH_STRICT_FLAG_KEY)) {
+                localStorage.removeItem(AUTH_SESSION_KEY);
+                localStorage.removeItem(CURRENT_USER_KEY);
+                localStorage.setItem(AUTH_STRICT_FLAG_KEY, '1');
+            }
+
+            // 4. Authenticated Session Check (Strict: No auto-login without active verified session)
+            const sessionUserId = sessionStorage.getItem(AUTH_SESSION_KEY) || localStorage.getItem(AUTH_SESSION_KEY);
             const isExplicitlyLoggedOut = localStorage.getItem(LOGGED_OUT_KEY) === 'true';
 
             if (sessionUserId && !isExplicitlyLoggedOut) {
@@ -206,6 +227,9 @@
             currentUser = null;
         }
 
+        originalAdminUser = null;
+        adminInspectingUserId = null;
+
         if (currentUser) {
             updateUserProfileHeader();
             checkAdminPrivileges();
@@ -213,9 +237,12 @@
         }
     }
 
-    function saveUsersList() {
+    function saveUsersList(pushCloud = true) {
         try {
             localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(usersList));
+            if (pushCloud) {
+                pushUsersRegistryToCloud();
+            }
         } catch (e) {}
     }
 
@@ -372,14 +399,14 @@
         });
     }
 
-    function switchUser(targetUserId) {
+    async function switchUser(targetUserId) {
         if (!targetUserId || (currentUser && targetUserId === currentUser.id)) return;
         const target = usersList.find(u => u.id === targetUserId);
         if (!target) return;
 
         // If user is not currently Admin inspecting, verify password
         if (!isAdmin(originalAdminUser)) {
-            const entered = prompt(`Enter password for ${target.name} (${target.id === 'usr_ganesh' ? 'Default: 1234' : 'Required'}):`);
+            const entered = prompt(`Enter password for ${target.name}:`);
             if (!entered) return;
             const targetPw = target.password || (target.id === 'usr_ganesh' ? DEFAULT_USER_PW : (target.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : DEFAULT_USER_PW));
             if (entered.trim() !== targetPw) {
@@ -388,14 +415,16 @@
             }
         }
 
-        // Save current user state before leaving
-        if (currentUser) {
-            saveState(true);
-        }
+        // Flush previous user's state to their isolated path BEFORE changing currentUser
+        await flushPendingCloudPushBeforeUserChange();
 
-        // Switch active user
+        // Switch active user (store in sessionStorage by default so no persistent auto-login trap)
         currentUser = target;
-        localStorage.setItem(AUTH_SESSION_KEY, currentUser.id);
+        if (localStorage.getItem(AUTH_SESSION_KEY)) {
+            localStorage.setItem(AUTH_SESSION_KEY, currentUser.id);
+        } else {
+            sessionStorage.setItem(AUTH_SESSION_KEY, currentUser.id);
+        }
         localStorage.setItem(LOGGED_OUT_KEY, 'false');
         localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
         document.body.classList.remove('user-unauthenticated');
@@ -416,7 +445,7 @@
         showToast(`Switched to trader: ${currentUser.name}`, 'success');
     }
 
-    function inspectTrader(targetUserId) {
+    async function inspectTrader(targetUserId) {
         if (!isAdmin(originalAdminUser || currentUser)) {
             showToast('Admin privilege required.', 'error');
             return;
@@ -433,8 +462,8 @@
             originalAdminUser = currentUser;
         }
 
-        // Save current state before switching
-        saveState(true);
+        // Flush current workspace cleanly BEFORE switching target path
+        await flushPendingCloudPushBeforeUserChange();
 
         adminInspectingUserId = target.id;
         currentUser = target;
@@ -448,7 +477,7 @@
         if (nameEl) nameEl.textContent = target.name;
         if (idEl) idEl.textContent = `(${target.id})`;
 
-        // Load target trader's partitioned state
+        // Load target trader's partitioned state (and immediately pull latest from Firebase!)
         loadState();
         initRealtimeCloudSync();
         renderEntryAccessBanner();
@@ -459,10 +488,10 @@
         showToast(`👑 Viewing live journal of ${target.name} (${target.id})`, 'info');
     }
 
-    function exitAdminInspection() {
+    async function exitAdminInspection() {
         if (!originalAdminUser) return;
 
-        saveState(true);
+        await flushPendingCloudPushBeforeUserChange();
         currentUser = originalAdminUser;
         originalAdminUser = null;
         adminInspectingUserId = null;
@@ -507,12 +536,12 @@
             const key = getUserStorageKey(u.id);
             try {
                 const raw = localStorage.getItem(key) || (u.id === 'usr_ganesh' ? localStorage.getItem(STORAGE_KEY) : null);
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    const trades = parsed.trades || [];
+                const parsed = raw ? JSON.parse(raw) : (adminRemoteCache[u.id] || null);
+                if (parsed) {
+                    const trades = Array.isArray(parsed.trades) ? parsed.trades : [];
                     deskTotalTrades += trades.length;
                     deskOpenTrades += trades.filter(t => t.status === 'OPEN').length;
-                    (parsed.capitalLedger || []).forEach(c => {
+                    (Array.isArray(parsed.capitalLedger) ? parsed.capitalLedger : []).forEach(c => {
                         deskMonitoredCapital += (parseFloat(c.amount) || 0);
                     });
                 }
@@ -569,10 +598,10 @@
             let capital = 0;
             try {
                 const raw = localStorage.getItem(userKey) || (u.id === 'usr_ganesh' ? localStorage.getItem(STORAGE_KEY) : null);
-                if (raw) {
-                    const parsed = JSON.parse(raw);
-                    trades = parsed.trades || [];
-                    (parsed.capitalLedger || []).forEach(c => capital += (parseFloat(c.amount) || 0));
+                const parsed = raw ? JSON.parse(raw) : (adminRemoteCache[u.id] || null);
+                if (parsed) {
+                    trades = Array.isArray(parsed.trades) ? parsed.trades : [];
+                    (Array.isArray(parsed.capitalLedger) ? parsed.capitalLedger : []).forEach(c => capital += (parseFloat(c.amount) || 0));
                 }
             } catch (e) {}
 
@@ -706,6 +735,7 @@
         const current = isGlobalEntryAllowed();
         const next = !current;
         localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, next ? 'true' : 'false');
+        pushUsersRegistryToCloud();
         renderAdminPortal();
         renderEntryAccessBanner();
         showToast(next ? '🟢 Global trade entries are now ENABLED.' : '⛔ Global trade entries are now PAUSED for all traders.', next ? 'success' : 'warning');
@@ -717,7 +747,7 @@
         target.entryAccess = target.entryAccess === false ? true : false;
         saveUsersList();
         renderAdminPortal();
-        if (currentUser.id === userId) {
+        if (currentUser && currentUser.id === userId) {
             renderEntryAccessBanner();
         }
         showToast(`Trade entries for "${target.name}" are now ${target.entryAccess ? 'ALLOWED' : 'PAUSED'}.`, 'info');
@@ -753,7 +783,10 @@
     // ─────────────────────────────────────────────────────────────
     // AUTHENTICATION PORTAL (WEBSITE LOGIN & REGISTRATION)
     // ─────────────────────────────────────────────────────────────
-    function logoutUser() {
+    async function logoutUser() {
+        // Flush any unsaved pending cloud push for current user BEFORE disconnecting/clearing
+        await flushPendingCloudPushBeforeUserChange();
+
         // Disconnect realtime presence and cloud listeners immediately
         if (myPresenceRef) {
             myPresenceRef.remove().catch(() => {});
@@ -763,9 +796,21 @@
             cloudDbRef.off();
             cloudDbRef = null;
         }
+        if (usersRegistryRef) {
+            usersRegistryRef.off();
+            usersRegistryRef = null;
+        }
+        if (globalSettingsRef) {
+            globalSettingsRef.off();
+            globalSettingsRef = null;
+        }
         if (cloudPollInterval) {
             clearInterval(cloudPollInterval);
             cloudPollInterval = null;
+        }
+        if (cloudRetryTimer) {
+            clearTimeout(cloudRetryTimer);
+            cloudRetryTimer = null;
         }
         updatePresenceDot(false);
         renderPresenceChips([]);
@@ -780,10 +825,11 @@
             document.getElementById('admin-inspection-banner')?.classList.add('hidden');
         }
 
-        // Mark session as logged out and wipe session tokens
+        // Mark session as logged out and wipe BOTH localStorage & sessionStorage tokens
         localStorage.setItem(LOGGED_OUT_KEY, 'true');
         localStorage.removeItem(AUTH_SESSION_KEY);
         sessionStorage.removeItem(AUTH_SESSION_KEY);
+        localStorage.removeItem(CURRENT_USER_KEY);
         currentUser = null;
 
         // Lock portal UI
@@ -864,48 +910,33 @@
             btnTogglePwd.textContent = isPassword ? '🙈 Hide' : '👁️ Show';
         });
 
-        // Quick Login Fast-Fill Shortcuts
+        // Quick Fill ID Helpers (Never bypass password or auto-login)
         btnQuickAdmin?.addEventListener('click', () => {
             if (idInput) idInput.value = MASTER_ADMIN_ID;
-            if (pwdInput) pwdInput.value = MASTER_ADMIN_PW;
+            if (pwdInput) pwdInput.value = '';
             idInput?.classList.add('auth-field-highlight');
-            pwdInput?.classList.add('auth-field-highlight');
-            setTimeout(() => {
-                idInput?.classList.remove('auth-field-highlight');
-                pwdInput?.classList.remove('auth-field-highlight');
-            }, 800);
-            if (loginForm?.requestSubmit) {
-                loginForm.requestSubmit();
-            } else {
-                loginForm?.dispatchEvent(new Event('submit'));
-            }
+            setTimeout(() => idInput?.classList.remove('auth-field-highlight'), 800);
+            pwdInput?.focus();
         });
 
         btnQuickGanesh?.addEventListener('click', () => {
             if (idInput) idInput.value = 'usr_ganesh';
-            if (pwdInput) pwdInput.value = DEFAULT_USER_PW;
+            if (pwdInput) pwdInput.value = '';
             idInput?.classList.add('auth-field-highlight');
-            pwdInput?.classList.add('auth-field-highlight');
-            setTimeout(() => {
-                idInput?.classList.remove('auth-field-highlight');
-                pwdInput?.classList.remove('auth-field-highlight');
-            }, 800);
-            if (loginForm?.requestSubmit) {
-                loginForm.requestSubmit();
-            } else {
-                loginForm?.dispatchEvent(new Event('submit'));
-            }
+            setTimeout(() => idInput?.classList.remove('auth-field-highlight'), 800);
+            pwdInput?.focus();
         });
 
         // Login Submission
-        loginForm?.addEventListener('submit', (e) => {
+        loginForm?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const idVal = (idInput?.value || '').trim();
+            const rawIdVal = (idInput?.value || '').trim();
+            const idVal = rawIdVal.replace(/^\+?91[\s-]*/, '');
             const pwdVal = (pwdInput?.value || '').trim();
-            const rememberMe = document.getElementById('auth-remember-me')?.checked !== false;
+            const rememberMe = document.getElementById('auth-remember-me')?.checked === true;
             const errEl = document.getElementById('auth-login-error');
 
-            if (!idVal || !pwdVal) {
+            if (!rawIdVal || !pwdVal) {
                 if (errEl) {
                     errEl.textContent = 'Please enter both Trader ID / Mobile and Password.';
                     errEl.classList.remove('hidden');
@@ -913,14 +944,22 @@
                 return;
             }
 
-            // Find matching user (by ID, username, or known aliases)
-            const matched = usersList.find(u => {
-                const matchId = (u.id || '').toLowerCase() === idVal.toLowerCase();
-                const matchName = (u.name || '').toLowerCase() === idVal.toLowerCase();
-                const matchAlias = (u.id === 'usr_ganesh' && (idVal.toLowerCase() === 'ganesh' || idVal.toLowerCase() === 'usr_ganesh'));
-                const matchAdmin = (u.id === MASTER_ADMIN_ID && (idVal === MASTER_ADMIN_ID || idVal.toLowerCase() === 'admin' || idVal.toLowerCase() === 'master admin'));
+            // Pull latest registered traders from Cloud Registry if user isn't local yet
+            const findUserMatch = () => usersList.find(u => {
+                const lowerRaw = rawIdVal.toLowerCase();
+                const lowerClean = idVal.toLowerCase();
+                const matchId = (u.id || '').toLowerCase() === lowerRaw || (u.id || '').toLowerCase() === lowerClean;
+                const matchName = (u.name || '').toLowerCase() === lowerRaw;
+                const matchAlias = (u.id === 'usr_ganesh' && (lowerRaw === 'ganesh' || lowerRaw === 'usr_ganesh'));
+                const matchAdmin = (u.id === MASTER_ADMIN_ID && (idVal === MASTER_ADMIN_ID || rawIdVal === MASTER_ADMIN_ID || lowerRaw === 'admin' || lowerRaw === 'master admin'));
                 return matchId || matchName || matchAlias || matchAdmin;
             });
+
+            let matched = findUserMatch();
+            if (!matched && typeof pullUsersRegistryFromCloud === 'function') {
+                await pullUsersRegistryFromCloud();
+                matched = findUserMatch();
+            }
 
             if (!matched) {
                 if (errEl) {
@@ -931,14 +970,14 @@
             }
 
             // Strict Password Verification
-            const expectedPw = matched.password || (matched.id === 'usr_ganesh' ? DEFAULT_USER_PW : (matched.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : DEFAULT_USER_PW));
+            const expectedPw = matched.id === MASTER_ADMIN_ID
+                ? MASTER_ADMIN_PW
+                : (matched.id === 'usr_ganesh' ? DEFAULT_USER_PW : (matched.password || DEFAULT_USER_PW));
             const isCorrect = (pwdVal === expectedPw) || (matched.pin && pwdVal === matched.pin);
 
             if (!isCorrect) {
                 if (errEl) {
-                    errEl.textContent = (matched.id === 'usr_ganesh')
-                        ? 'Incorrect password! Ganesh password is set to 1234.'
-                        : 'Incorrect password. Please try again.';
+                    errEl.textContent = 'Incorrect password. Please check your credentials and try again.';
                     errEl.classList.remove('hidden');
                 }
                 if (pwdInput) {
@@ -949,13 +988,17 @@
                 return;
             }
 
-            // Successful Login
+            // Successful Login — Reset inspection flags cleanly
             if (errEl) errEl.classList.add('hidden');
+            originalAdminUser = null;
+            adminInspectingUserId = null;
+            document.getElementById('admin-inspection-banner')?.classList.add('hidden');
+
             localStorage.setItem(LOGGED_OUT_KEY, 'false');
 
             if (rememberMe) {
                 localStorage.setItem(AUTH_SESSION_KEY, matched.id);
-                sessionStorage.removeItem(AUTH_SESSION_KEY);
+                sessionStorage.setItem(AUTH_SESSION_KEY, matched.id);
             } else {
                 sessionStorage.setItem(AUTH_SESSION_KEY, matched.id);
                 localStorage.removeItem(AUTH_SESSION_KEY);
@@ -963,6 +1006,7 @@
 
             currentUser = matched;
             localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
+            if (pwdInput) pwdInput.value = '';
 
             hideAuthPortal();
             updateUserProfileHeader();
@@ -979,7 +1023,7 @@
                 switchTab('charts');
             }
 
-            showToast(`Welcome back, ${currentUser.name}! Journal unlocked.`, 'success');
+            showToast(`Welcome, ${currentUser.name}!`, 'success');
         });
 
         // Registration Submission
@@ -1037,9 +1081,10 @@
             regForm.reset();
             if (errEl) errEl.classList.add('hidden');
 
-            // Log in as new user immediately
+            // Log in newly registered user in current session (respect session isolation)
             localStorage.setItem(LOGGED_OUT_KEY, 'false');
-            localStorage.setItem(AUTH_SESSION_KEY, newUser.id);
+            sessionStorage.setItem(AUTH_SESSION_KEY, newUser.id);
+            localStorage.removeItem(AUTH_SESSION_KEY);
             currentUser = newUser;
             localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
 
@@ -1112,11 +1157,12 @@
             renderAdminTradersList(e.target.value);
         });
 
-        btnRefreshTraders?.addEventListener('click', () => {
+        btnRefreshTraders?.addEventListener('click', async () => {
+            await refreshAdminStatsFromCloud();
             const term = adminSearchInput ? adminSearchInput.value : '';
             renderAdminTradersList(term);
             renderAdminPortal();
-            showToast('Refreshed traders directory.', 'info');
+            showToast('Refreshed traders directory from Cloud & Local.', 'info');
         });
 
         btnCreateUser?.addEventListener('click', () => {
@@ -1278,14 +1324,14 @@
             }
             if (raw) {
                 const parsed = JSON.parse(raw);
-                state.trades = parsed.trades || [];
-                state.capitalLedger = parsed.capitalLedger || [];
+                state.trades = Array.isArray(parsed.trades) ? parsed.trades : [];
+                state.capitalLedger = Array.isArray(parsed.capitalLedger) ? parsed.capitalLedger : [];
                 state.settings = Object.assign({}, state.settings, parsed.settings || {});
                 state.customSetups = parsed.customSetups && parsed.customSetups.length ? parsed.customSetups : [...DEFAULT_SETUPS];
                 state.customMistakes = parsed.customMistakes && parsed.customMistakes.length ? parsed.customMistakes : [...DEFAULT_MISTAKES];
                 state.marketShwas = parsed.marketShwas || getDefaultMarketShwas();
                 state.diaryNotes = Array.isArray(parsed.diaryNotes) ? parsed.diaryNotes : [];
-                state.lastModified = parsed.lastModified || Date.now();
+                state.lastModified = Number(parsed.lastModified) || 0;
 
                 if (['cyberpunk', 'sapphire', 'emerald', 'sunset', 'amethyst', 'obsidian'].includes(state.settings.theme)) {
                     state.settings.theme = 'light-white';
@@ -1297,9 +1343,11 @@
                 ];
                 state.marketShwas = getDefaultMarketShwas();
                 state.diaryNotes = [];
-                state.lastModified = Date.now();
+                // Start at timestamp 0 so existing Cloud data ALWAYS wins on initial sync!
+                state.lastModified = 0;
                 if (currentUser.id === 'usr_ganesh') {
-                    loadDemoData(true);
+                    loadDemoData(true, false);
+                    state.lastModified = 1; // Cloud data with real timestamp (> 1) safely overrides initial demo
                 }
             }
             if (!state.marketShwas) {
@@ -1355,9 +1403,16 @@
     // ─────────────────────────────────────────────────────────────
     const CLOUD_STORAGE_KEY = 'swing_journal_cloud_config_v2';
     let cloudDbRef = null;
+    let usersRegistryRef = null;
+    let globalSettingsRef = null;
     let isCloudPushing = false;
     let cloudSyncDebounceTimer = null;
+    let cloudRetryTimer = null;
+    let cloudRetryAttempt = 0;
     let cloudPollInterval = null;
+    let hasPendingCloudPush = false;
+    let pendingSyncTargetUid = null;
+    let adminRemoteCache = {}; // uid -> { trades, capitalLedger } fetched live from Firebase for Admin Portal
 
     let cloudConfig = {
         syncUrl: 'https://ganesh-journal-default-rtdb.firebaseio.com/',
@@ -1505,6 +1560,10 @@
             if (text) text.textContent = 'Syncing...';
             if (modalTitle) modalTitle.textContent = '🟡 Status: Syncing Data...';
             if (modalDesc) modalDesc.textContent = message || 'Transferring data between device and cloud database...';
+        } else if (status === 'error') {
+            if (text) text.textContent = 'Sync Error';
+            if (modalTitle) modalTitle.textContent = '🔴 Status: Sync / Save Error (Retrying)';
+            if (modalDesc) modalDesc.textContent = message || 'Cloud save failed. Will retry automatically.';
         } else {
             if (text) text.textContent = cloudConfig.syncUrl ? 'Cloud Offline' : 'Cloud Sync';
             if (modalTitle) modalTitle.textContent = '⚪ Status: Local Storage Only';
@@ -1512,8 +1571,8 @@
         }
     }
 
-    function getNormalizedSyncEndpoint(rawUrl) {
-        if (!rawUrl) return { restUrl: '', isFirebase: false, isGist: false, firebaseUrl: '', firebasePath: 'journal_data' };
+    function getNormalizedSyncEndpoint(rawUrl, overrideUid = null) {
+        if (!rawUrl) return { restUrl: '', isFirebase: false, isGist: false, firebaseUrl: '', firebasePath: '' };
         let url = rawUrl.trim();
         if (!/^https?:\/\//i.test(url)) {
             url = 'https://' + url;
@@ -1551,9 +1610,9 @@
             let clean = url.replace(/\/+$/, '');
             const urlObj = new URL(clean);
             const rootDomain = `${urlObj.protocol}//${urlObj.host}`;
-            
-            // Partition database by active trader user ID
-            const activeUid = currentUser ? currentUser.id : 'usr_ganesh';
+
+            // Partition database strictly by explicit/active trader user ID (Golden Rule #1)
+            const activeUid = overrideUid || (currentUser ? currentUser.id : 'usr_ganesh');
             let pathName = urlObj.pathname.replace(/^\/+/, '').replace(/\.json$/i, '');
             if (!pathName || pathName === 'journal_data') {
                 pathName = `users/${activeUid}/journal_data`;
@@ -1582,6 +1641,268 @@
         };
     }
 
+    function getFirebaseAppAndDb(firebaseUrl) {
+        if (!window.firebase || typeof window.firebase.initializeApp !== 'function') return null;
+        let app;
+        const existingApps = firebase.apps || [];
+        if (existingApps.length === 0) {
+            app = firebase.initializeApp({ databaseURL: firebaseUrl });
+        } else {
+            app = existingApps[0];
+        }
+        try {
+            if (app.options && app.options.databaseURL && app.options.databaseURL.replace(/\/+$/, '') === firebaseUrl.replace(/\/+$/, '')) {
+                return firebase.database(app);
+            }
+            if (typeof app.database === 'function') {
+                return app.database(firebaseUrl);
+            }
+            return firebase.database(app);
+        } catch (e) {
+            return firebase.database(app);
+        }
+    }
+
+    function normalizeRemoteJournalPayload(remoteData) {
+        if (!remoteData || typeof remoteData !== 'object') return null;
+        const hasValidShape = (remoteData.lastModified !== undefined) ||
+            Array.isArray(remoteData.trades) ||
+            Array.isArray(remoteData.capitalLedger) ||
+            Array.isArray(remoteData.diaryNotes);
+        if (!hasValidShape) return null;
+
+        const trades = Array.isArray(remoteData.trades) ? remoteData.trades.map(t => ({
+            ...t,
+            scaleInEntries: Array.isArray(t.scaleInEntries) ? t.scaleInEntries : [],
+            partialExits: Array.isArray(t.partialExits) ? t.partialExits : [],
+            slHistory: Array.isArray(t.slHistory) ? t.slHistory : [],
+            mistakes: Array.isArray(t.mistakes) ? t.mistakes : ['None']
+        })) : [];
+
+        return {
+            trades,
+            capitalLedger: Array.isArray(remoteData.capitalLedger) ? remoteData.capitalLedger : [],
+            settings: Object.assign({}, state.settings, remoteData.settings || {}),
+            customSetups: Array.isArray(remoteData.customSetups) && remoteData.customSetups.length ? remoteData.customSetups : state.customSetups,
+            customMistakes: Array.isArray(remoteData.customMistakes) && remoteData.customMistakes.length ? remoteData.customMistakes : state.customMistakes,
+            marketShwas: remoteData.marketShwas || state.marketShwas,
+            diaryNotes: Array.isArray(remoteData.diaryNotes) ? remoteData.diaryNotes : [],
+            lastModified: Number(remoteData.lastModified) || 0
+        };
+    }
+
+    function buildCleanJournalPayload() {
+        return {
+            trades: Array.isArray(state.trades) ? state.trades : [],
+            capitalLedger: Array.isArray(state.capitalLedger) ? state.capitalLedger : [],
+            settings: state.settings,
+            customSetups: state.customSetups,
+            customMistakes: state.customMistakes,
+            marketShwas: state.marketShwas,
+            diaryNotes: Array.isArray(state.diaryNotes) ? state.diaryNotes : [],
+            lastModified: Number(state.lastModified) || Date.now()
+        };
+    }
+
+    function applyNormalizedRemotePayload(norm) {
+        if (!norm) return;
+        state.trades = norm.trades;
+        state.capitalLedger = norm.capitalLedger;
+        state.settings = norm.settings;
+        state.customSetups = norm.customSetups;
+        state.customMistakes = norm.customMistakes;
+        state.marketShwas = norm.marketShwas;
+        state.diaryNotes = norm.diaryNotes;
+        state.lastModified = norm.lastModified || Date.now();
+
+        // Save locally preserving remote timestamp without triggering cloud echo loop
+        saveState(false, true);
+        applyTheme(state.settings.theme || 'light-white', false, false);
+        applyFontSize(state.settings.fontSize || 'comfortable', false, false);
+        renderAll();
+    }
+
+    async function flushPendingCloudPushBeforeUserChange() {
+        if (cloudSyncDebounceTimer) {
+            clearTimeout(cloudSyncDebounceTimer);
+            cloudSyncDebounceTimer = null;
+        }
+        if (cloudRetryTimer) {
+            clearTimeout(cloudRetryTimer);
+            cloudRetryTimer = null;
+        }
+        const targetUid = pendingSyncTargetUid || (currentUser ? currentUser.id : null);
+        const shouldFlush = hasPendingCloudPush && targetUid && cloudConfig.syncUrl;
+        hasPendingCloudPush = false;
+        pendingSyncTargetUid = null;
+
+        if (shouldFlush) {
+            await pushStateToCloud(false, targetUid);
+        }
+
+        if (cloudDbRef) {
+            try { cloudDbRef.off(); } catch (e) {}
+            cloudDbRef = null;
+        }
+        if (usersRegistryRef) {
+            try { usersRegistryRef.off(); } catch (e) {}
+            usersRegistryRef = null;
+        }
+        if (globalSettingsRef) {
+            try { globalSettingsRef.off(); } catch (e) {}
+            globalSettingsRef = null;
+        }
+    }
+
+    async function pushUsersRegistryToCloud() {
+        try {
+            loadCloudConfig();
+            if (!cloudConfig.syncUrl) return;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            if (!endpoint.isFirebase) return;
+
+            const regMap = {};
+            usersList.forEach(u => {
+                regMap[u.id] = {
+                    id: u.id,
+                    name: u.name,
+                    role: u.role || 'Trader',
+                    color: u.color || '#3b82f6',
+                    password: u.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : (u.id === 'usr_ganesh' ? DEFAULT_USER_PW : (u.password || DEFAULT_USER_PW)),
+                    entryAccess: u.entryAccess !== false,
+                    createdAt: u.createdAt || Date.now()
+                };
+            });
+
+            const globalPayload = {
+                entryAccess: isGlobalEntryAllowed(),
+                updatedAt: Date.now()
+            };
+
+            const db = getFirebaseAppAndDb(endpoint.firebaseUrl);
+            if (db) {
+                await db.ref('users_registry').set(regMap);
+                await db.ref('global_settings').set(globalPayload);
+            } else {
+                await fetch(`${endpoint.firebaseUrl}/users_registry.json`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(regMap)
+                });
+                await fetch(`${endpoint.firebaseUrl}/global_settings.json`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(globalPayload)
+                });
+            }
+        } catch (e) {
+            console.warn('pushUsersRegistryToCloud notice:', e);
+        }
+    }
+
+    function mergeRemoteUsersRegistry(regData) {
+        if (!regData || typeof regData !== 'object') return false;
+        let changed = false;
+        Object.values(regData).forEach(ru => {
+            if (!ru || !ru.id) return;
+            const idx = usersList.findIndex(u => u.id === ru.id);
+            if (idx === -1) {
+                usersList.push({
+                    id: ru.id,
+                    name: ru.name || ru.id,
+                    role: ru.role || 'Pro Swing Trader',
+                    color: ru.color || '#3b82f6',
+                    password: ru.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : (ru.id === 'usr_ganesh' ? DEFAULT_USER_PW : (ru.password || DEFAULT_USER_PW)),
+                    entryAccess: ru.entryAccess !== false,
+                    createdAt: ru.createdAt || Date.now()
+                });
+                changed = true;
+            } else {
+                const cur = usersList[idx];
+                if (cur.id !== MASTER_ADMIN_ID) {
+                    if (cur.entryAccess !== (ru.entryAccess !== false)) {
+                        cur.entryAccess = ru.entryAccess !== false;
+                        changed = true;
+                    }
+                    if (ru.password && cur.id !== 'usr_ganesh' && cur.password !== ru.password) {
+                        cur.password = ru.password;
+                        changed = true;
+                    }
+                }
+            }
+        });
+        if (changed) {
+            saveUsersList(false);
+            if (currentUser) {
+                const refreshed = usersList.find(u => u.id === currentUser.id);
+                if (refreshed) currentUser = refreshed;
+                renderEntryAccessBanner();
+            }
+            if (isAdmin(originalAdminUser || currentUser)) {
+                renderAdminPortal();
+            }
+        }
+        return changed;
+    }
+
+    async function pullUsersRegistryFromCloud() {
+        try {
+            loadCloudConfig();
+            if (!cloudConfig.syncUrl) return false;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            if (!endpoint.isFirebase) return false;
+
+            const [regRes, globRes] = await Promise.all([
+                fetch(`${endpoint.firebaseUrl}/users_registry.json`),
+                fetch(`${endpoint.firebaseUrl}/global_settings.json`)
+            ]);
+            if (regRes.ok) {
+                const regData = await regRes.json();
+                if (regData) mergeRemoteUsersRegistry(regData);
+                else pushUsersRegistryToCloud();
+            }
+            if (globRes.ok) {
+                const gData = await globRes.json();
+                if (gData && gData.entryAccess !== undefined) {
+                    localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gData.entryAccess === false ? 'false' : 'true');
+                    renderEntryAccessBanner();
+                }
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function refreshAdminStatsFromCloud() {
+        if (!isAdmin(originalAdminUser || currentUser)) return;
+        loadCloudConfig();
+        if (!cloudConfig.syncUrl) return;
+        const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+        if (!endpoint.isFirebase) return;
+        try {
+            await pullUsersRegistryFromCloud();
+            const res = await fetch(`${endpoint.firebaseUrl}/users.json`);
+            if (res.ok) {
+                const allUsersData = await res.json();
+                if (allUsersData && typeof allUsersData === 'object') {
+                    Object.keys(allUsersData).forEach(uid => {
+                        const jd = allUsersData[uid]?.journal_data;
+                        if (jd) {
+                            adminRemoteCache[uid] = {
+                                trades: Array.isArray(jd.trades) ? jd.trades : [],
+                                capitalLedger: Array.isArray(jd.capitalLedger) ? jd.capitalLedger : []
+                            };
+                        }
+                    });
+                    renderAdminPortal(true);
+                }
+            }
+        } catch (e) {
+            console.warn('refreshAdminStatsFromCloud notice:', e);
+        }
+    }
+
     function initRealtimeCloudSync() {
         if (!currentUser) return;
         loadCloudConfig();
@@ -1589,78 +1910,69 @@
             clearInterval(cloudPollInterval);
             cloudPollInterval = null;
         }
+        if (cloudDbRef) {
+            try { cloudDbRef.off(); } catch (e) {}
+            cloudDbRef = null;
+        }
+        if (usersRegistryRef) {
+            try { usersRegistryRef.off(); } catch (e) {}
+            usersRegistryRef = null;
+        }
+        if (globalSettingsRef) {
+            try { globalSettingsRef.off(); } catch (e) {}
+            globalSettingsRef = null;
+        }
 
         if (!cloudConfig.syncUrl) {
             updateCloudStatusUI('offline');
             return;
         }
 
-        const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+        const boundUid = currentUser.id;
+        const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl, boundUid);
         updateCloudStatusUI('syncing', 'Connecting to Cloud Database...');
 
         try {
-            // If Firebase URL and SDK is present, initialize Realtime listener & Google Docs presence
-            if (endpoint.isFirebase && window.firebase && typeof window.firebase.initializeApp === 'function') {
+            const db = endpoint.isFirebase ? getFirebaseAppAndDb(endpoint.firebaseUrl) : null;
+            if (db) {
                 try {
-                    let app;
-                    const existingApps = firebase.apps || [];
-                    if (existingApps.length === 0) {
-                        app = firebase.initializeApp({
-                            databaseURL: endpoint.firebaseUrl
-                        });
-                    } else {
-                        app = existingApps[0];
-                    }
-
-                    const db = firebase.database(app);
-
-                    // Clean up existing listener before rebinding
-                    if (cloudDbRef) {
-                        cloudDbRef.off();
-                    }
-
                     cloudDbRef = db.ref(endpoint.firebasePath);
 
-                    // Initialize Google Docs style live presence
+                    // Realtime presence + multi-device user registry + global entry access lock
                     initPresenceTracking(db);
 
-                    // Live real-time listener (Google Docs-style live auto update across devices)
+                    usersRegistryRef = db.ref('users_registry');
+                    usersRegistryRef.on('value', (snap) => {
+                        const regVal = snap.val();
+                        if (regVal) mergeRemoteUsersRegistry(regVal);
+                        else pushUsersRegistryToCloud();
+                    });
+
+                    globalSettingsRef = db.ref('global_settings');
+                    globalSettingsRef.on('value', (snap) => {
+                        const gVal = snap.val();
+                        if (gVal && gVal.entryAccess !== undefined) {
+                            localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gVal.entryAccess === false ? 'false' : 'true');
+                            renderEntryAccessBanner();
+                            if (isAdmin(originalAdminUser || currentUser)) renderAdminPortal();
+                        }
+                    });
+
+                    // Google Docs-style live value listener (normalizes empty arrays & includes diaryNotes)
                     cloudDbRef.on('value', (snapshot) => {
-                        if (isCloudPushing) return;
-                        const remoteData = snapshot.val();
-                        if (remoteData && remoteData.trades) {
-                            const localMod = state.lastModified || 0;
-                            const remoteMod = remoteData.lastModified || 0;
-
+                        if (isCloudPushing || !currentUser || currentUser.id !== boundUid) return;
+                        const rawRemote = snapshot.val();
+                        const norm = normalizeRemoteJournalPayload(rawRemote);
+                        if (norm) {
+                            const localMod = Number(state.lastModified) || 0;
+                            const remoteMod = norm.lastModified || 0;
                             if (remoteMod > localMod) {
-                                state.trades = remoteData.trades || [];
-                                state.capitalLedger = remoteData.capitalLedger || [];
-                                state.settings = Object.assign({}, state.settings, remoteData.settings || {});
-                                state.customSetups = remoteData.customSetups || state.customSetups;
-                                state.customMistakes = remoteData.customMistakes || state.customMistakes;
-                                state.marketShwas = remoteData.marketShwas || state.marketShwas;
-                                state.lastModified = remoteMod;
-
-                                const userKey = getUserStorageKey(currentUser.id);
-                                const payload = {
-                                    trades: state.trades,
-                                    capitalLedger: state.capitalLedger,
-                                    settings: state.settings,
-                                    customSetups: state.customSetups,
-                                    customMistakes: state.customMistakes,
-                                    marketShwas: state.marketShwas,
-                                    lastModified: state.lastModified
-                                };
-                                localStorage.setItem(userKey, JSON.stringify(payload));
-                                if (currentUser.id === 'usr_ganesh') {
-                                    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-                                }
-
-                                renderAll();
-                                updateCloudStatusUI('online', `Live synchronized from cloud (${new Date(remoteMod).toLocaleTimeString()}).`);
+                                applyNormalizedRemotePayload(norm);
+                                updateCloudStatusUI('online', `Live synced from cloud (${new Date(remoteMod).toLocaleTimeString()}).`);
+                                return;
                             }
-                        } else if (!remoteData && state.trades && state.trades.length > 0) {
-                            pushStateToCloud(false);
+                        } else if (!rawRemote && ((state.trades && state.trades.length > 0) || (state.diaryNotes && state.diaryNotes.length > 0))) {
+                            pushStateToCloud(false, boundUid);
                         }
                         updateCloudStatusUI('online');
                     }, (err) => {
@@ -1668,6 +1980,9 @@
                         startRestPolling(endpoint.restUrl);
                     });
 
+                    if (isAdmin(originalAdminUser || currentUser)) {
+                        refreshAdminStatsFromCloud();
+                    }
                     updateCloudStatusUI('online');
                     return;
                 } catch (sdkErr) {
@@ -1676,10 +1991,11 @@
             }
 
             // Universal REST sync & polling
+            pullUsersRegistryFromCloud();
             startRestPolling(endpoint.restUrl);
         } catch (err) {
             console.error('initRealtimeCloudSync error:', err);
-            updateCloudStatusUI('offline', `Connection error: ${err.message}`);
+            updateCloudStatusUI('error', `Connection error: ${err.message}`);
         }
     }
 
@@ -1695,14 +2011,15 @@
 
     async function pullFromRestUrl(restUrl, isManual = false) {
         if (!currentUser) return false;
+        const boundUid = currentUser.id;
         try {
-            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl, boundUid);
             const res = await fetch(endpoint.restUrl);
             if (res.ok) {
                 let remoteData = await res.json();
 
                 // Handle GitHub Gist structure
-                if (endpoint.isGist && remoteData.files) {
+                if (endpoint.isGist && remoteData && remoteData.files) {
                     const file = remoteData.files['swing_journal.json'] || Object.values(remoteData.files)[0];
                     if (file && file.content) {
                         try {
@@ -1713,68 +2030,67 @@
                     }
                 }
 
-                if (remoteData && Array.isArray(remoteData.trades)) {
-                    const localMod = state.lastModified || 0;
-                    const remoteMod = remoteData.lastModified || 0;
+                const norm = normalizeRemoteJournalPayload(remoteData);
+                if (norm && currentUser && currentUser.id === boundUid) {
+                    const localMod = Number(state.lastModified) || 0;
+                    const remoteMod = norm.lastModified || 0;
                     if (remoteMod > localMod || isManual) {
-                        state.trades = remoteData.trades || [];
-                        state.capitalLedger = remoteData.capitalLedger || [];
-                        state.settings = Object.assign({}, state.settings, remoteData.settings || {});
-                        state.customSetups = remoteData.customSetups || state.customSetups;
-                        state.customMistakes = remoteData.customMistakes || state.customMistakes;
-                        state.marketShwas = remoteData.marketShwas || state.marketShwas;
-                        state.lastModified = remoteMod || Date.now();
-                        saveState(false);
-                        renderAll();
+                        applyNormalizedRemotePayload(norm);
                     }
                     updateCloudStatusUI('online');
                     if (isManual) showToast(`✅ Downloaded ${state.trades.length} trades from Cloud!`, 'success');
                     return true;
-                } else if (!remoteData || !remoteData.trades) {
-                    // Empty cloud DB: push current trades to it
-                    if (state.trades.length > 0) {
-                        await pushStateToCloud(false);
+                } else if (!remoteData) {
+                    // Empty cloud DB: push initial state to cloud
+                    if ((state.trades && state.trades.length > 0) || (state.diaryNotes && state.diaryNotes.length > 0)) {
+                        await pushStateToCloud(false, boundUid);
                     }
                     updateCloudStatusUI('online');
                     return true;
                 }
             } else {
                 if (res.status === 401) {
-                    updateCloudStatusUI('offline', 'Firebase Rules Locked (401). Set read/write to true in Firebase Console.');
+                    updateCloudStatusUI('error', 'Firebase Rules Locked (401). Set database.rules.json in Firebase Console.');
                 } else {
-                    updateCloudStatusUI('offline', `Server replied with HTTP ${res.status}`);
+                    updateCloudStatusUI('error', `Server replied with HTTP ${res.status}`);
                 }
             }
         } catch (e) {
-            updateCloudStatusUI('offline', 'Could not reach database endpoint.');
+            updateCloudStatusUI('error', 'Could not reach database endpoint.');
         }
         return false;
     }
 
-    async function pushStateToCloud(isManual = false) {
-        if (!currentUser || !cloudConfig.syncUrl) {
+    async function pushStateToCloud(isManual = false, explicitUid = null) {
+        const targetUid = explicitUid || (currentUser ? currentUser.id : null);
+        if (!targetUid || !cloudConfig.syncUrl) {
             if (isManual && !cloudConfig.syncUrl) showToast('Please paste a Cloud Database URL first.', 'warning');
             return false;
         }
 
-        updateCloudStatusUI('syncing', 'Pushing updates to cloud...');
+        // Prevent cross-user corruption if user switched during async wait
+        const isCurrentActive = !!(currentUser && currentUser.id === targetUid);
+        updateCloudStatusUI('syncing', 'Saving updates to cloud...');
         isCloudPushing = true;
-        state.lastModified = Date.now();
+        if (!state.lastModified) state.lastModified = Date.now();
 
-        const payload = {
-            trades: state.trades,
-            capitalLedger: state.capitalLedger,
-            settings: state.settings,
-            customSetups: state.customSetups,
-            customMistakes: state.customMistakes,
-            marketShwas: state.marketShwas,
-            lastModified: state.lastModified
-        };
+        let payload;
+        if (isCurrentActive) {
+            payload = buildCleanJournalPayload();
+        } else {
+            // Pull snapshot from targetUid's localStorage so switched user's state is NEVER written to previous user's node
+            try {
+                const rawSaved = localStorage.getItem(getUserStorageKey(targetUid));
+                payload = rawSaved ? JSON.parse(rawSaved) : buildCleanJournalPayload();
+            } catch (e) {
+                payload = buildCleanJournalPayload();
+            }
+        }
 
         try {
-            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl, targetUid);
 
-            if (cloudDbRef) {
+            if (endpoint.isFirebase && isCurrentActive && cloudDbRef) {
                 await cloudDbRef.set(payload);
             } else if (endpoint.isGist) {
                 const res = await fetch(endpoint.restUrl, {
@@ -1795,32 +2111,53 @@
                 });
                 if (!res.ok) {
                     if (res.status === 401) {
-                        throw new Error('Firebase Permission Denied (401). Please set rules to true in Firebase Console.');
+                        throw new Error('Firebase Permission Denied (401). Please publish updated database.rules.json in Firebase Console.');
                     }
                     throw new Error(`HTTP ${res.status}`);
                 }
             }
 
             isCloudPushing = false;
+            hasPendingCloudPush = false;
+            cloudRetryAttempt = 0;
+            if (cloudRetryTimer) {
+                clearTimeout(cloudRetryTimer);
+                cloudRetryTimer = null;
+            }
             updateCloudStatusUI('online', `Last synced: ${new Date().toLocaleTimeString()}`);
             if (isManual) showToast('✅ Successfully saved to Cloud Database!', 'success');
             return true;
         } catch (err) {
             isCloudPushing = false;
-            updateCloudStatusUI('offline', `Push failed: ${err.message}`);
+            hasPendingCloudPush = true;
+            pendingSyncTargetUid = targetUid;
+            updateCloudStatusUI('error', `Save/Sync error: ${err.message}`);
             if (isManual) showToast(`❌ Cloud sync error: ${err.message}`, 'error');
+
+            // Offline/Transient retry with exponential backoff (up to 30s)
+            if (cloudConfig.autoSync && !cloudRetryTimer && currentUser && currentUser.id === targetUid) {
+                const delayMs = Math.min(30000, 3000 * Math.pow(2, cloudRetryAttempt));
+                cloudRetryAttempt++;
+                cloudRetryTimer = setTimeout(() => {
+                    cloudRetryTimer = null;
+                    if (currentUser && currentUser.id === targetUid && hasPendingCloudPush) {
+                        pushStateToCloud(false, targetUid);
+                    }
+                }, delayMs);
+            }
             return false;
         }
     }
 
     async function pullStateFromCloud(isManual = false) {
-        if (!cloudConfig.syncUrl) {
+        if (!currentUser || !cloudConfig.syncUrl) {
             if (isManual) showToast('Please paste a Cloud Database URL first.', 'warning');
             return false;
         }
 
+        const boundUid = currentUser.id;
         updateCloudStatusUI('syncing', 'Downloading data from cloud...');
-        const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+        const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl, boundUid);
 
         try {
             let remoteData = null;
@@ -1831,7 +2168,7 @@
                 const res = await fetch(endpoint.restUrl);
                 if (res.ok) {
                     remoteData = await res.json();
-                    if (endpoint.isGist && remoteData.files) {
+                    if (endpoint.isGist && remoteData && remoteData.files) {
                         const file = remoteData.files['swing_journal.json'] || Object.values(remoteData.files)[0];
                         if (file && file.content) {
                             try {
@@ -1842,32 +2179,24 @@
                         }
                     }
                 } else if (res.status === 401) {
-                    throw new Error('Firebase Permission Denied (401). Set database rules to true in Firebase Console.');
+                    throw new Error('Firebase Permission Denied (401). Set database.rules.json in Firebase Console.');
                 } else {
                     throw new Error(`HTTP ${res.status}`);
                 }
             }
 
-            if (remoteData && Array.isArray(remoteData.trades)) {
-                state.trades = remoteData.trades;
-                state.capitalLedger = remoteData.capitalLedger || [];
-                state.settings = Object.assign({}, state.settings, remoteData.settings || {});
-                state.customSetups = remoteData.customSetups || state.customSetups;
-                state.customMistakes = remoteData.customMistakes || state.customMistakes;
-                state.marketShwas = remoteData.marketShwas || state.marketShwas;
-                state.lastModified = remoteData.lastModified || Date.now();
-
-                saveState(false);
-                renderAll();
+            const norm = normalizeRemoteJournalPayload(remoteData);
+            if (norm && currentUser && currentUser.id === boundUid) {
+                applyNormalizedRemotePayload(norm);
                 updateCloudStatusUI('online', `Downloaded ${state.trades.length} trades from cloud.`);
                 if (isManual) showToast(`✅ Downloaded latest data from Cloud (${state.trades.length} trades)!`, 'success');
                 return true;
             } else {
-                if (isManual) showToast('ℹ️ Cloud database is new/empty. Pushing current trades...', 'info');
-                return await pushStateToCloud(isManual);
+                if (isManual) showToast('ℹ️ Cloud database is new/empty. Pushing current workspace...', 'info');
+                return await pushStateToCloud(isManual, boundUid);
             }
         } catch (err) {
-            updateCloudStatusUI('offline', `Pull failed: ${err.message}`);
+            updateCloudStatusUI('error', `Pull failed: ${err.message}`);
             if (isManual) showToast(`❌ Cloud download error: ${err.message}`, 'error');
             return false;
         }
@@ -2006,39 +2335,61 @@
         });
     }
 
-    function saveState(triggerCloud = true) {
+    function saveState(triggerCloud = true, preserveTimestamp = false) {
         if (!currentUser) return;
         try {
-            state.lastModified = Date.now();
-            const payload = {
-                trades: state.trades,
-                capitalLedger: state.capitalLedger,
-                settings: state.settings,
-                customSetups: state.customSetups,
-                customMistakes: state.customMistakes,
-                marketShwas: state.marketShwas,
-                diaryNotes: state.diaryNotes || [],
-                lastModified: state.lastModified
-            };
+            if (!preserveTimestamp) {
+                state.lastModified = Date.now();
+            }
+            const payload = buildCleanJournalPayload();
+            const serialized = JSON.stringify(payload);
             const userKey = getUserStorageKey(currentUser.id);
-            localStorage.setItem(userKey, JSON.stringify(payload));
-            if (currentUser.id === 'usr_ganesh') {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+
+            try {
+                localStorage.setItem(userKey, serialized);
+                if (currentUser.id === 'usr_ganesh') {
+                    localStorage.setItem(STORAGE_KEY, serialized);
+                }
+            } catch (quotaErr) {
+                console.warn('LocalStorage quota warning, retrying compact save:', quotaErr);
+                // Strip optional bulky preview snapshots if QuotaExceededError hits
+                payload.marketShwas = null;
+                localStorage.setItem(userKey, JSON.stringify(payload));
             }
 
             if (triggerCloud && cloudConfig.autoSync && cloudConfig.syncUrl) {
+                const targetUid = currentUser.id;
+                hasPendingCloudPush = true;
+                pendingSyncTargetUid = targetUid;
                 if (cloudSyncDebounceTimer) clearTimeout(cloudSyncDebounceTimer);
                 cloudSyncDebounceTimer = setTimeout(() => {
-                    pushStateToCloud(false);
-                }, 600);
+                    cloudSyncDebounceTimer = null;
+                    pushStateToCloud(false, targetUid);
+                }, 450);
             }
         } catch (e) {
             console.error('Failed to save state', e);
-            showToast('Storage error saving data', 'error');
+            showToast(`Save error: ${e.message || 'Storage error'}`, 'error');
         }
     }
 
-    function applyTheme(themeName, showNotification = true) {
+    function keepaliveFlushPendingCloudPush() {
+        try {
+            if (!hasPendingCloudPush || !pendingSyncTargetUid || !cloudConfig.syncUrl) return;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl, pendingSyncTargetUid);
+            if (!endpoint.restUrl || endpoint.isGist) return;
+            const rawSaved = localStorage.getItem(getUserStorageKey(pendingSyncTargetUid));
+            if (!rawSaved) return;
+            fetch(endpoint.restUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: rawSaved,
+                keepalive: true
+            }).catch(() => {});
+        } catch (e) {}
+    }
+
+    function applyTheme(themeName, showNotification = true, persist = true) {
         state.settings.theme = themeName || 'slate-calm';
         document.body.setAttribute('data-theme', state.settings.theme);
 
@@ -2063,7 +2414,9 @@
         const dropdown = document.getElementById('theme-select-dropdown');
         if (dropdown) dropdown.value = state.settings.theme;
 
-        saveState();
+        if (persist) {
+            saveState();
+        }
         if (showNotification) {
             const themeNames = {
                 'light-white': '☀️ Pure White (Clean Light)',
@@ -2080,7 +2433,7 @@
         renderAnalyticsCharts();
     }
 
-    function applyFontSize(sizeName, showNotification = true) {
+    function applyFontSize(sizeName, showNotification = true, persist = true) {
         state.settings.fontSize = sizeName || 'comfortable';
         document.body.setAttribute('data-font-size', state.settings.fontSize);
 
@@ -2091,7 +2444,9 @@
         const dropdown = document.getElementById('font-size-dropdown');
         if (dropdown) dropdown.value = state.settings.fontSize;
 
-        saveState();
+        if (persist) {
+            saveState();
+        }
         if (showNotification) {
             const sizeNames = {
                 standard: 'Standard Size (15px)',
@@ -2144,8 +2499,9 @@
             });
         }
 
-        applyTheme(state.settings.theme || 'light-white', false);
-        applyFontSize(state.settings.fontSize || 'comfortable', false);
+        // Apply UI without overriding state.lastModified before cloud sync pulls
+        applyTheme(state.settings.theme || 'light-white', false, false);
+        applyFontSize(state.settings.fontSize || 'comfortable', false, false);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -9912,6 +10268,22 @@
             calculateTradeMetrics,
             calculatePortfolioSummary,
             deleteTrade,
+            loadUsersSystem,
+            saveUsersList,
+            loadState,
+            saveState,
+            normalizeRemoteJournalPayload,
+            buildCleanJournalPayload,
+            applyNormalizedRemotePayload,
+            flushPendingCloudPushBeforeUserChange,
+            getNormalizedSyncEndpoint,
+            applyTheme,
+            applyFontSize,
+            logoutUser,
+            isAdmin,
+            getCurrentUser: () => currentUser,
+            getUsersList: () => usersList,
+            setSyncUrl: (u) => { cloudConfig.syncUrl = u; },
             getState: () => state
         };
     }
@@ -9919,7 +10291,7 @@
     // ─────────────────────────────────────────────────────────────
     // 17. DEMO SWING TRADES DATASET
     // ─────────────────────────────────────────────────────────────
-    function loadDemoData(isInitial) {
+    function loadDemoData(isInitial, persist = true) {
         state.capitalLedger = [
             { id: 'cap_1', date: '2026-05-01', desc: 'Initial Account Capital', amount: 500000 }
         ];
@@ -10131,7 +10503,9 @@
             }
         ];
 
-        saveState();
+        if (persist) {
+            saveState();
+        }
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -10925,6 +11299,7 @@
             document.body.classList.add('user-unauthenticated');
             updateUserProfileHeader();
             showAuthPortal('login');
+            pullUsersRegistryFromCloud();
         } else {
             document.body.classList.remove('user-unauthenticated');
             hideAuthPortal();
@@ -10933,6 +11308,17 @@
             checkAdminPrivileges();
             renderEntryAccessBanner();
             renderAll();
+        }
+
+        // Google Docs Golden Rule #2: Flush unsaved cloud changes immediately on background/close
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') keepaliveFlushPendingCloudPush();
+            });
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pagehide', keepaliveFlushPendingCloudPush);
+            window.addEventListener('beforeunload', keepaliveFlushPendingCloudPush);
         }
     }
 

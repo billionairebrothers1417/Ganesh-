@@ -58,6 +58,7 @@
                 <button type="button" class="tab-btn" data-tab="summary"><span>Summary</span></button>
                 <button type="button" class="tab-btn" data-tab="feed"><span>Feed</span></button>
                 <button type="button" class="tab-btn" data-tab="diary"><span>Diary</span></button>
+                <button type="button" class="tab-btn admin-only-tab hidden" data-tab="admin" id="top-btn-admin" style="color:#ef4444; font-weight:700;"><span>👑 Admin</span></button>
             </nav>
         </div>
 
@@ -101,8 +102,8 @@
 
             <!-- Active Journal / Trader Dropdown -->
             <button id="btn-user-profile" class="cj-pill-btn btn-user-profile" title="Switch Trader / Account">
-                <span class="user-avatar" id="user-avatar-badge">G</span>
-                <span class="user-name" id="header-user-name">Ganesh</span>
+                <span class="user-avatar" id="user-avatar-badge" style="background:#64748b;">🔒</span>
+                <span class="user-name" id="header-user-name">Login</span>
                 <span class="presence-pulse-dot online" id="presence-dot" title="Active"></span>
                 <span class="cj-caret">▾</span>
             </button>
@@ -2987,7 +2988,7 @@
                 <div class="form-group" style="margin-bottom:14px;">
                     <label class="form-label" for="auth-login-id" style="display:flex; justify-content:space-between; align-items:center;">
                         <span>👤 Trader ID / Mobile Number</span>
-                        <span style="font-size:0.75rem; color:var(--text-sub); font-weight:normal;">e.g. usr_ganesh</span>
+                        <span style="font-size:0.75rem; color:var(--text-sub); font-weight:normal;">ID or Mobile No.</span>
                     </label>
                     <input type="text" id="auth-login-id" class="form-input" placeholder="Enter Trader ID or Mobile..." required autocomplete="username">
                 </div>
@@ -3000,16 +3001,15 @@
                         <button type="button" class="btn-toggle-pwd" id="btn-toggle-login-pwd" title="Show/Hide Password">👁️ Show</button>
                     </div>
                     <div class="pwd-input-wrap">
-                        <input type="password" id="auth-login-password" class="form-input" placeholder="Enter password (Ganesh PW: 1234)" required autocomplete="current-password">
+                        <input type="password" id="auth-login-password" class="form-input" placeholder="Enter your password" required autocomplete="current-password">
                     </div>
                 </div>
 
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; font-size:0.82rem;">
                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text-sub); margin:0;">
-                        <input type="checkbox" id="auth-remember-me" checked style="accent-color:var(--accent-primary); width:16px; height:16px;">
-                        <span>Keep me logged in</span>
+                        <input type="checkbox" id="auth-remember-me" style="accent-color:var(--accent-primary); width:16px; height:16px;">
+                        <span>Keep me logged in on this device</span>
                     </label>
-                    <span style="color:var(--text-sub); font-size:0.76rem;">Default PW: <strong style="color:#10b981;">1234</strong></span>
                 </div>
 
                 <div id="auth-login-error" class="auth-error-msg hidden"></div>
@@ -3018,19 +3018,19 @@
                     🚀 Log In to Journal Terminal
                 </button>
 
-                <!-- Quick Fast Access Shortcuts -->
+                <!-- Quick Fast Fill Helpers (Require explicit Login click) -->
                 <div class="auth-quick-logins">
-                    <div class="auth-quick-title">⚡ Fast Credentials Fill (Click to test):</div>
+                    <div class="auth-quick-title">⚡ Quick Fill Credentials (Then click Log In):</div>
                     <div class="auth-quick-buttons">
-                        <button type="button" class="auth-quick-chip" id="btn-quick-ganesh-login" title="Fill Ganesh credentials (Password: 1234)">
-                            👤 <strong>Ganesh</strong> (PW: 1234)
+                        <button type="button" class="auth-quick-chip" id="btn-quick-ganesh-login" title="Fill Ganesh ID (Enter password to unlock)">
+                            👤 <strong>Fill Ganesh ID</strong>
                         </button>
-                        <button type="button" class="auth-quick-chip" id="btn-quick-admin-login" title="Fill Admin credentials (Password: Praveer@2503)">
-                            👑 <strong>Admin</strong> (9226979531)
+                        <button type="button" class="auth-quick-chip" id="btn-quick-admin-login" title="Fill Admin Mobile ID (9226979531)">
+                            👑 <strong>Fill Admin ID</strong> (9226979531)
                         </button>
                     </div>
                     <div style="margin-top:8px; font-size:0.75rem; color:var(--text-sub); text-align:center;">
-                        🔒 All accounts require strict password verification.
+                        🔒 Strict password check active. Session locks automatically when tab closes unless Remember Me is ticked.
                     </div>
                 </div>
             </form>

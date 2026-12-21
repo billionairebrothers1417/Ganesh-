@@ -10,6 +10,14 @@
         }
       }
     },
+    "users_registry": {
+      ".read": true,
+      ".write": true
+    },
+    "global_settings": {
+      ".read": true,
+      ".write": true
+    },
     "presence": {
       "$userId": {
         "$deviceId": {
