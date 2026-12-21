@@ -57,6 +57,8 @@
             currency: '₹',
             riskThreshold: 6.0,
             defaultRiskPct: 1.0,
+            autoCostTrailEnabled: true,
+            autoCostTrailPct: 10,
             theme: 'light-white',
             fontSize: 'comfortable'
         },
@@ -1392,6 +1394,9 @@
                     state.marketShwas.history = def.history;
                 }
             }
+            if (evaluateAllAutoCostTrailingSL(false) > 0) {
+                saveState(false, true);
+            }
         } catch (e) {
             console.error('Failed to load state', e);
             state.marketShwas = getDefaultMarketShwas();
@@ -2645,6 +2650,68 @@
         }
     }
 
+    function isTradeSlAtCostOrBetter(trade, metrics) {
+        if (!trade || !metrics) return false;
+        const sl = Number(trade.stoploss) || 0;
+        const cost = Number(metrics.weightedAvgPrice) || 0;
+        if (cost <= 0 || sl <= 0) return false;
+        return metrics.isLong ? (sl >= cost - 0.01) : (sl <= cost + 0.01);
+    }
+
+    function evaluateAutoCostTrailingSL(trade, showNotify = true) {
+        if (!trade || trade.status !== 'OPEN') return false;
+        if (state.settings.autoCostTrailEnabled === false) return false;
+
+        const triggerPct = Number(state.settings.autoCostTrailPct) > 0 ? Number(state.settings.autoCostTrailPct) : 10;
+        const m = calculateTradeMetrics(trade);
+        const cost = Number(m.weightedAvgPrice) || 0;
+        const cmp = Number(trade.cmp || cost);
+        if (cost <= 0 || cmp <= 0) return false;
+
+        const movePct = m.isLong ? ((cmp - cost) / cost) * 100 : ((cost - cmp) / cost) * 100;
+        if (movePct + 1e-6 < triggerPct) return false;
+
+        const targetCostSl = Number(cost.toFixed(2));
+        const curSl = Number(trade.stoploss) || 0;
+
+        // Ratchet-only safety guard: never pull an already better trailed SL back down to cost
+        if (m.isLong && curSl >= targetCostSl - 0.005) return false;
+        if (!m.isLong && curSl > 0 && curSl <= targetCostSl + 0.005) return false;
+
+        if (!trade.initialStoploss && curSl > 0) {
+            trade.initialStoploss = curSl;
+        }
+        if (!Array.isArray(trade.slHistory)) trade.slHistory = [];
+        trade.slHistory.push({
+            date: new Date().toISOString().split('T')[0],
+            oldSl: curSl,
+            newSl: targetCostSl,
+            reason: `Auto-Trailed to Cost (+${triggerPct}% Profit Rule)`
+        });
+        trade.stoploss = targetCostSl;
+        trade.slAutoTrailedToCost = true;
+
+        if (showNotify) {
+            showToast(`🛡️ ${trade.ticker} hit +${movePct.toFixed(1)}% profit! SL moved to Cost (₹${formatNumber(targetCostSl)}).`, 'success');
+        }
+        return true;
+    }
+
+    function evaluateAllAutoCostTrailingSL(showNotify = false) {
+        if (state.settings.autoCostTrailEnabled === false) return 0;
+        let shifted = 0;
+        state.trades.forEach(t => {
+            if (t.status === 'OPEN' && evaluateAutoCostTrailingSL(t, false)) {
+                shifted++;
+            }
+        });
+        if (shifted > 0 && showNotify) {
+            const pct = Number(state.settings.autoCostTrailPct) || 10;
+            showToast(`🛡️ ${shifted} stock(s) crossed +${pct}% profit — Trailing SL moved to Cost!`, 'success');
+        }
+        return shifted;
+    }
+
     function calculatePortfolioSummary() {
         let totalAddedFund = 0;
         let totalWithdrawnFund = 0;
@@ -2971,7 +3038,10 @@
                         </div>
                         <div class="mob-grid-item">
                             <span class="mob-grid-label">Stoploss</span>
-                            <span class="mob-grid-value mono ${m.slPct > 8 ? 'text-warn' : ''}">₹${formatNumber(t.stoploss)} (${m.slPct.toFixed(1)}%)</span>
+                            <span class="mob-grid-value mono ${m.slPct > 8 && !isTradeSlAtCostOrBetter(t, m) ? 'text-warn' : ''}">
+                                ₹${formatNumber(t.stoploss)} (${m.slPct.toFixed(1)}%)
+                                ${isTradeSlAtCostOrBetter(t, m) ? '<span class="badge" style="background:rgba(16,185,129,0.14); color:#10b981; font-size:0.62rem; margin-left:4px;">🛡️ Cost SL</span>' : ''}
+                            </span>
                         </div>
                         <div class="mob-grid-item">
                             <span class="mob-grid-label">Invested</span>
@@ -3138,6 +3208,7 @@
                     <td class="num">${posSizePct.toFixed(1)}%</td>
                     <td class="num cmp-col">
                         <input type="number" step="0.05" class="inline-sl-input" data-id="${t.id}" value="${t.stoploss || ''}" title="Edit Stoploss" placeholder="${t.stoploss}">
+                        ${isTradeSlAtCostOrBetter(t, m) ? '<div style="font-size:0.65rem; color:#10b981; font-weight:700; margin-top:2px;">🛡️ Cost SL</div>' : ''}
                     </td>
                     <td class="num ${m.slPct > 8 ? 'text-warn' : ''}">${m.slPct.toFixed(1)}%</td>
                     <td class="num">${tradeRiskPct.toFixed(1)}%</td>
@@ -3270,9 +3341,14 @@
                     if (trade) {
                         trade.cmp = val;
                         trade.cmpUpdatedAt = new Date().toISOString();
+                        const autoMoved = evaluateAutoCostTrailingSL(trade, e.type === 'change');
                         saveState();
                         renderSummaryBar();
                         updateRowMetricsInDOM(id, trade);
+                        if (autoMoved) {
+                            renderOpenTrades();
+                            renderActivityFeed();
+                        }
                     }
                 }
             };
@@ -3362,9 +3438,14 @@
                     const quote = await fetchLiveNSEQuote(ticker, trade.cmp || trade.entryPrice);
                     trade.cmp = quote.price;
                     trade.cmpUpdatedAt = new Date().toISOString();
+                    const autoMoved = evaluateAutoCostTrailingSL(trade, true);
                     saveState();
                     renderSummaryBar();
                     updateRowMetricsInDOM(id, trade);
+                    if (autoMoved) {
+                        renderOpenTrades();
+                        renderActivityFeed();
+                    }
 
                     const rowInput = document.querySelector(`.inline-cmp-input[data-id="${id}"]`);
                     if (rowInput) {
@@ -3551,12 +3632,16 @@
         if (btnText) btnText.textContent = 'Syncing NSE Quotes...';
 
         let successCount = 0;
+        let autoTrailedCount = 0;
 
         for (const trade of openTrades) {
             try {
                 const quote = await fetchLiveNSEQuote(trade.ticker, trade.cmp || trade.entryPrice);
                 trade.cmp = quote.price;
                 trade.cmpUpdatedAt = new Date().toISOString();
+                if (evaluateAutoCostTrailingSL(trade, false)) {
+                    autoTrailedCount++;
+                }
                 successCount++;
 
                 const rowInput = document.querySelector(`.inline-cmp-input[data-id="${trade.id}"]`);
@@ -3581,9 +3666,15 @@
 
         saveState();
         renderSummaryBar();
+        if (autoTrailedCount > 0) {
+            renderOpenTrades();
+            renderActivityFeed();
+        }
 
         if (successCount > 0 && !isSilent) {
-            showToast(`✅ Updated live CMP for ${successCount} open position(s) from NSE!`, 'success');
+            const pct = Number(state.settings.autoCostTrailPct) || 10;
+            const trailNote = autoTrailedCount > 0 ? ` · 🛡️ ${autoTrailedCount} SL(s) moved to Cost (+${pct}% Rule)!` : '';
+            showToast(`✅ Updated live CMP for ${successCount} open position(s)${trailNote}`, 'success');
         }
     }
 
@@ -7617,6 +7708,8 @@
             trade.entryNotes = notes;
             trade.checklist = checklist;
 
+            evaluateAutoCostTrailingSL(trade, true);
+
             saveState();
             hide();
             showToast(`✅ Trade for ${trade.ticker} updated successfully!`, 'success');
@@ -9223,6 +9316,33 @@
             });
         }
 
+        const chkAutoTrail = document.getElementById('chk-auto-cost-trail');
+        const autoTrailPctInput = document.getElementById('auto-cost-trail-pct');
+        if (chkAutoTrail) {
+            chkAutoTrail.checked = state.settings.autoCostTrailEnabled !== false;
+            chkAutoTrail.addEventListener('change', () => {
+                state.settings.autoCostTrailEnabled = chkAutoTrail.checked;
+                if (chkAutoTrail.checked) {
+                    evaluateAllAutoCostTrailingSL(true);
+                }
+                saveState();
+                renderAll();
+                showToast(chkAutoTrail.checked ? '🛡️ Auto-Trail SL to Cost rule ENABLED.' : 'Auto-Trail SL to Cost rule paused.', 'info');
+            });
+        }
+        if (autoTrailPctInput) {
+            autoTrailPctInput.value = Number(state.settings.autoCostTrailPct) > 0 ? Number(state.settings.autoCostTrailPct) : 10;
+            autoTrailPctInput.addEventListener('change', () => {
+                const val = parseFloat(autoTrailPctInput.value);
+                state.settings.autoCostTrailPct = (!isNaN(val) && val > 0) ? val : 10;
+                autoTrailPctInput.value = state.settings.autoCostTrailPct;
+                evaluateAllAutoCostTrailingSL(true);
+                saveState();
+                renderAll();
+                showToast(`🛡️ Auto-Trail Cost SL trigger set to +${state.settings.autoCostTrailPct}% profit.`, 'success');
+            });
+        }
+
         btnClearData?.addEventListener('click', () => {
             if (confirm('Are you sure you want to permanently clear ALL trades and reset the journal?')) {
                 localStorage.removeItem(STORAGE_KEY);
@@ -9444,6 +9564,7 @@
                                     added++;
                                 }
                             });
+                            evaluateAllAutoCostTrailingSL(true);
                             saveState();
                             renderAll();
                             showToast(`Imported ${added} records from ${file.name}!`, 'success');
@@ -10622,6 +10743,7 @@
                 }
             }
 
+            evaluateAllAutoCostTrailingSL(true);
             saveState();
             hide();
             renderAll();
@@ -10641,6 +10763,9 @@
             reconstructBrokerTrades,
             calculateTradeMetrics,
             calculatePortfolioSummary,
+            isTradeSlAtCostOrBetter,
+            evaluateAutoCostTrailingSL,
+            evaluateAllAutoCostTrailingSL,
             deleteTrade,
             loadUsersSystem,
             saveUsersList,
