@@ -9395,7 +9395,7 @@
                     try {
                         const matrix = readSpreadsheetMatrixFromArrayBuffer(event.target.result, file.name);
                         const brokerParsed = parseBrokerMatrixToExecutions(matrix);
-                        if (brokerParsed && brokerParsed.executions.length > 0) {
+                        if (brokerParsed && ((brokerParsed.executions && brokerParsed.executions.length > 0) || (brokerParsed.pnlRows && brokerParsed.pnlRows.length > 0))) {
                             openBrokerImportModal(brokerParsed);
                             importInput.value = '';
                             return;
@@ -9552,6 +9552,7 @@
 
         const meta = {
             clientCode: '',
+            clientName: '',
             dateOfDownload: '',
             startDate: '',
             endDate: '',
@@ -9564,18 +9565,59 @@
 
         let headerIdx = -1;
         let colMap = null;
+        const pnlRows = [];
+        let activePnlBucket = null;
+        let activePnlCols = null;
 
         for (let i = 0; i < matrix.length; i++) {
             const row = (matrix[i] || []).map(c => String(c ?? '').trim());
             const lowerRow = row.map(c => c.toLowerCase());
+            const k = lowerRow[0] || '';
+            const v = row[1] || '';
 
-            // Detect TradeBook Header
+            // Parse metadata keys (works for both TradeBook & P&L Summary reports)
+            if ((k === 'clientcode' || k === 'client code' || k === 'client id') && v) meta.clientCode = v;
+            else if (k === 'client name' && v) meta.clientName = v;
+            else if ((k === 'dateofdownload' || k === 'date of download') && v) meta.dateOfDownload = parseBrokerDate(matrix[i][1]) || v;
+            else if (k === 'from date' && v && !meta.startDate) meta.startDate = parseBrokerDate(matrix[i][1]) || v;
+            else if (k === 'to date' && v && !meta.endDate) meta.endDate = parseBrokerDate(matrix[i][1]) || v;
+            else if (k === 'startdate' && lowerRow[1] === 'enddate' && matrix[i + 1]) {
+                meta.startDate = parseBrokerDate(matrix[i + 1][0]);
+                meta.endDate = parseBrokerDate(matrix[i + 1][1]);
+            }
+            else if (k === 'total trades') meta.reportedTrades = Number(v) || 0;
+            else if (k === 'total charges') meta.reportedTotalCharges = Number(v) || 0;
+            else if (k === 'total trade charges') meta.reportedTradeCharges = Number(v) || 0;
+            else if (k === 'total non trade charges') meta.reportedNonTradeCharges = Number(v) || 0;
+            else if (['dp charges', 'interest charges', 'monthly account maintenance', 'pledge charges', 'call and trade charges', 'margin shortfall penalty'].includes(k)) {
+                const amt = Number(v) || 0;
+                if (amt > 0) meta.nonTradeDetails[row[0]] = amt;
+            }
+
+            // Track Angel One P&L section titles above headers
+            if (k === 'delivery pnl') {
+                activePnlBucket = 'delivery';
+                activePnlCols = null;
+                continue;
+            }
+            if (k === 'intraday pnl') {
+                activePnlBucket = 'intraday';
+                activePnlCols = null;
+                continue;
+            }
+            if (k === 'derivative p&l summary' || k === 'derivative pnl' || k === 'f&o pnl') {
+                activePnlBucket = 'futures';
+                activePnlCols = null;
+                continue;
+            }
+
+            // 1. Detect TradeBook Execution Header
             const scripCol = lowerRow.findIndex(c => c.includes('scrip/contract') || c === 'scrip' || c === 'symbol');
             const sideCol = lowerRow.findIndex(c => c.includes('buy/sell') || c === 'type' || c === 'side');
             const qtyCol = lowerRow.findIndex(c => c === 'quantity' || c === 'qty');
             const dateCol = lowerRow.findIndex(c => c === 'date' || c === 'trade date');
 
-            if (scripCol !== -1 && sideCol !== -1 && qtyCol !== -1 && dateCol !== -1) {
+            if (headerIdx === -1 && scripCol !== -1 && sideCol !== -1 && qtyCol !== -1 && dateCol !== -1) {
                 headerIdx = i;
                 colMap = {
                     scrip: scripCol,
@@ -9588,7 +9630,7 @@
                     gst: lowerRow.findIndex(c => c === 'gst'),
                     stt: lowerRow.findIndex(c => c === 'stt'),
                     sebi: lowerRow.findIndex(c => c.includes('sebi')),
-                    exchangeTurnover: lowerRow.findIndex(c => c.includes('exchange turnover')),
+                    exchangeTurnover: lowerRow.findIndex(c => c.includes('exchange turnover') || c.includes('turnover tax')),
                     stampDuty: lowerRow.findIndex(c => c.includes('stamp duty')),
                     otherCharges: lowerRow.findIndex(c => c.includes('other charges')),
                     ipft: lowerRow.findIndex(c => c.includes('ipft')),
@@ -9602,68 +9644,149 @@
                 break;
             }
 
-            // Parse top metadata block
-            const k = lowerRow[0] || '';
-            const v = row[1] || '';
-            if (k === 'clientcode' || k === 'client code') meta.clientCode = v;
-            else if (k === 'dateofdownload') meta.dateOfDownload = parseBrokerDate(matrix[i][1]) || v;
-            else if (k === 'startdate' && lowerRow[1] === 'enddate' && matrix[i + 1]) {
-                meta.startDate = parseBrokerDate(matrix[i + 1][0]);
-                meta.endDate = parseBrokerDate(matrix[i + 1][1]);
+            // 2. Detect Angel One P&L Report Table Header (Scrip Symbol, Quantity, Avg Buy Price, Avg Sell Price...)
+            const pnlScripCol = lowerRow.findIndex(c => c === 'scrip symbol' || c === 'symbol' || c === 'scrip');
+            const pnlAvgBuyCol = lowerRow.findIndex(c => c === 'avg buy price' || c === 'avg. buy price');
+            const pnlAvgSellCol = lowerRow.findIndex(c => c === 'avg sell price' || c === 'avg. sell price');
+
+            if (pnlScripCol !== -1 && qtyCol !== -1 && pnlAvgBuyCol !== -1 && pnlAvgSellCol !== -1) {
+                const isIntradayCol = lowerRow.includes('intraday pnl');
+                const buyValCol = lowerRow.findIndex((c, idx) => idx !== pnlAvgBuyCol && (c === 'buy value' || c === 'buy price'));
+                const sellValCol = lowerRow.findIndex((c, idx) => idx !== pnlAvgSellCol && (c === 'sell value' || c === 'sell price'));
+                const companyCol = lowerRow.findIndex(c => c === 'company name');
+
+                let detectedBucket = activePnlBucket;
+                if (!detectedBucket) {
+                    if (isIntradayCol) detectedBucket = 'intraday';
+                    else if (companyCol === -1) detectedBucket = 'futures';
+                    else detectedBucket = 'delivery';
+                }
+                activePnlBucket = detectedBucket;
+                activePnlCols = {
+                    scrip: pnlScripCol,
+                    company: companyCol,
+                    qty: qtyCol,
+                    avgBuy: pnlAvgBuyCol,
+                    buyVal: buyValCol,
+                    avgSell: pnlAvgSellCol,
+                    sellVal: sellValCol,
+                    grossPnl: lowerRow.findIndex(c => c.includes('gross pnl')),
+                    brokerage: lowerRow.findIndex(c => c.includes('brokerage')),
+                    gst: lowerRow.findIndex(c => c === 'gst'),
+                    exchSvcTax: lowerRow.findIndex(c => c.includes('exchange service tax')),
+                    turnoverTax: lowerRow.findIndex(c => c.includes('turnover')),
+                    sebi: lowerRow.findIndex(c => c.includes('sebi')),
+                    stampDuty: lowerRow.findIndex(c => c.includes('stamp duty')),
+                    stt: lowerRow.findIndex(c => c === 'stt'),
+                    otherCharges: lowerRow.findIndex(c => c.includes('other charges')),
+                    ipft: lowerRow.findIndex(c => c.includes('ipft')),
+                    netPnl: lowerRow.findIndex(c => c === 'net pnl' || c === 'intraday pnl')
+                };
+                continue;
             }
-            else if (k === 'total trades') meta.reportedTrades = Number(v) || 0;
-            else if (k === 'total charges') meta.reportedTotalCharges = Number(v) || 0;
-            else if (k === 'total trade charges') meta.reportedTradeCharges = Number(v) || 0;
-            else if (k === 'total non trade charges') meta.reportedNonTradeCharges = Number(v) || 0;
-            else if (['dp charges', 'interest charges', 'monthly account maintenance', 'pledge charges', 'call and trade charges', 'margin shortfall penalty'].includes(k)) {
-                const amt = Number(v) || 0;
-                if (amt > 0) meta.nonTradeDetails[row[0]] = amt;
+
+            // Collect rows inside active P&L Summary Table
+            if (activePnlCols) {
+                if (k === 'total' || k === 'disclaimer' || k === '') {
+                    activePnlCols = null;
+                    if (k === 'disclaimer') activePnlBucket = null;
+                    continue;
+                }
+                const sym = row[activePnlCols.scrip];
+                const qty = Math.abs(Number(row[activePnlCols.qty]) || 0);
+                if (!sym || qty <= 0) {
+                    activePnlCols = null;
+                    continue;
+                }
+
+                const numAt = (idx) => (idx >= 0 ? (Number(row[idx]) || 0) : 0);
+                const buyVal = numAt(activePnlCols.buyVal);
+                const sellVal = numAt(activePnlCols.sellVal);
+                const avgBuyRaw = numAt(activePnlCols.avgBuy);
+                const avgSellRaw = numAt(activePnlCols.avgSell);
+                const entryPrice = buyVal > 0 ? (buyVal / qty) : avgBuyRaw;
+                const exitPrice = sellVal > 0 ? (sellVal / qty) : avgSellRaw;
+                const charges = numAt(activePnlCols.brokerage) + numAt(activePnlCols.gst) +
+                                numAt(activePnlCols.exchSvcTax) + numAt(activePnlCols.turnoverTax) +
+                                numAt(activePnlCols.sebi) + numAt(activePnlCols.stampDuty) +
+                                numAt(activePnlCols.stt) + numAt(activePnlCols.otherCharges) +
+                                numAt(activePnlCols.ipft);
+                const grossPnl = numAt(activePnlCols.grossPnl);
+                const netPnl = activePnlCols.netPnl >= 0 ? numAt(activePnlCols.netPnl) : (grossPnl - charges);
+
+                pnlRows.push({
+                    bucket: activePnlBucket || 'delivery',
+                    ticker: cleanBrokerTicker(sym),
+                    rawScrip: sym,
+                    companyName: activePnlCols.company >= 0 ? (row[activePnlCols.company] || '') : sym,
+                    qty,
+                    entryPrice,
+                    exitPrice,
+                    buyVal: buyVal || (avgBuyRaw * qty),
+                    sellVal: sellVal || (avgSellRaw * qty),
+                    grossPnl,
+                    charges,
+                    netPnl
+                });
             }
         }
 
-        if (headerIdx === -1 || !colMap) return null;
+        // TradeBook Mode
+        if (headerIdx !== -1 && colMap) {
+            const executions = [];
+            for (let r = headerIdx + 1; r < matrix.length; r++) {
+                const row = matrix[r];
+                if (!row || row.length === 0) continue;
+                const rawScrip = String(row[colMap.scrip] ?? '').trim();
+                const rawSide = String(row[colMap.side] ?? '').trim();
+                if (!rawScrip || !rawSide) continue;
 
-        const executions = [];
-        for (let r = headerIdx + 1; r < matrix.length; r++) {
-            const row = matrix[r];
-            if (!row || row.length === 0) continue;
-            const rawScrip = String(row[colMap.scrip] ?? '').trim();
-            const rawSide = String(row[colMap.side] ?? '').trim();
-            if (!rawScrip || !rawSide) continue;
+                const side = rawSide.toLowerCase().startsWith('b') ? 'Buy' : (rawSide.toLowerCase().startsWith('s') ? 'Sell' : rawSide);
+                const qty = Math.abs(Number(row[colMap.qty]) || 0);
+                const buyP = colMap.buyPrice >= 0 ? (Number(row[colMap.buyPrice]) || 0) : 0;
+                const sellP = colMap.sellPrice >= 0 ? (Number(row[colMap.sellPrice]) || 0) : 0;
+                const fallbackP = colMap.priceFallback >= 0 ? (Number(row[colMap.priceFallback]) || 0) : 0;
+                const price = side === 'Buy' ? (buyP || fallbackP) : (sellP || fallbackP);
 
-            const side = rawSide.toLowerCase().startsWith('b') ? 'Buy' : (rawSide.toLowerCase().startsWith('s') ? 'Sell' : rawSide);
-            const qty = Math.abs(Number(row[colMap.qty]) || 0);
-            const buyP = colMap.buyPrice >= 0 ? (Number(row[colMap.buyPrice]) || 0) : 0;
-            const sellP = colMap.sellPrice >= 0 ? (Number(row[colMap.sellPrice]) || 0) : 0;
-            const fallbackP = colMap.priceFallback >= 0 ? (Number(row[colMap.priceFallback]) || 0) : 0;
-            const price = side === 'Buy' ? (buyP || fallbackP) : (sellP || fallbackP);
+                const numAt = (idx) => (idx >= 0 ? (Number(row[idx]) || 0) : 0);
+                const charges = numAt(colMap.brokerage) + numAt(colMap.gst) + numAt(colMap.stt) +
+                                numAt(colMap.sebi) + numAt(colMap.exchangeTurnover) + numAt(colMap.stampDuty) +
+                                numAt(colMap.otherCharges) + numAt(colMap.ipft);
 
-            const numAt = (idx) => (idx >= 0 ? (Number(row[idx]) || 0) : 0);
-            const charges = numAt(colMap.brokerage) + numAt(colMap.gst) + numAt(colMap.stt) +
-                            numAt(colMap.sebi) + numAt(colMap.exchangeTurnover) + numAt(colMap.stampDuty) +
-                            numAt(colMap.otherCharges) + numAt(colMap.ipft);
+                const isoDate = parseBrokerDate(row[colMap.date]);
+                if (!isoDate) continue;
 
-            const isoDate = parseBrokerDate(row[colMap.date]);
-            if (!isoDate) continue;
+                executions.push({
+                    fileIndex: r,
+                    scrip: rawScrip,
+                    cleanScrip: cleanBrokerTicker(rawScrip),
+                    side,
+                    price,
+                    qty,
+                    charges,
+                    orderType: colMap.orderType >= 0 ? (String(row[colMap.orderType] ?? '').trim() || 'Delivery') : 'Delivery',
+                    segment: colMap.segment >= 0 ? (String(row[colMap.segment] ?? '').trim().toUpperCase() || 'CAPITAL') : 'CAPITAL',
+                    exchange: colMap.exchange >= 0 ? (String(row[colMap.exchange] ?? '').trim().toUpperCase() || 'NSE') : 'NSE',
+                    orderId: colMap.orderId >= 0 ? String(row[colMap.orderId] ?? '').trim() : '',
+                    tradeId: colMap.tradeId >= 0 ? String(row[colMap.tradeId] ?? '').trim() : '',
+                    date: isoDate
+                });
+            }
 
-            executions.push({
-                fileIndex: r,
-                scrip: rawScrip,
-                cleanScrip: cleanBrokerTicker(rawScrip),
-                side,
-                price,
-                qty,
-                charges,
-                orderType: colMap.orderType >= 0 ? (String(row[colMap.orderType] ?? '').trim() || 'Delivery') : 'Delivery',
-                segment: colMap.segment >= 0 ? (String(row[colMap.segment] ?? '').trim().toUpperCase() || 'CAPITAL') : 'CAPITAL',
-                exchange: colMap.exchange >= 0 ? (String(row[colMap.exchange] ?? '').trim().toUpperCase() || 'NSE') : 'NSE',
-                orderId: colMap.orderId >= 0 ? String(row[colMap.orderId] ?? '').trim() : '',
-                tradeId: colMap.tradeId >= 0 ? String(row[colMap.tradeId] ?? '').trim() : '',
-                date: isoDate
-            });
+            if (executions.length > 0) {
+                return { mode: 'tradebook', meta, executions, pnlRows: [] };
+            }
         }
 
-        return { meta, executions };
+        // Angel One P&L Summary Report Mode
+        if (pnlRows.length > 0) {
+            if (!meta.reportedTradeCharges) {
+                meta.reportedTradeCharges = Number(pnlRows.reduce((s, r) => s + r.charges, 0).toFixed(2));
+            }
+            return { mode: 'pnl_summary', meta, executions: [], pnlRows };
+        }
+
+        return null;
     }
 
     function reconstructBrokerTrades(parsed, options = {}) {
@@ -9671,6 +9794,82 @@
         const includeSegments = options.includeSegments || { delivery: true, intraday: true, futures: true };
         const includeCharges = options.includeCharges !== false;
         const skipPrePeriod = options.skipPrePeriod !== false;
+
+        // Direct P&L Summary Report Mode (Delivery PnL + Intraday PnL + Derivative P&L)
+        if (parsed && parsed.mode === 'pnl_summary' && Array.isArray(parsed.pnlRows)) {
+            const stmtDate = (parsed.meta?.endDate && /^\d{4}-\d{2}-\d{2}$/.test(parsed.meta.endDate))
+                ? parsed.meta.endDate
+                : (parsed.meta?.dateOfDownload && /^\d{4}-\d{2}-\d{2}$/.test(parsed.meta.dateOfDownload) ? parsed.meta.dateOfDownload : new Date().toISOString().split('T')[0]);
+            const rangeNote = (parsed.meta?.startDate && parsed.meta?.endDate)
+                ? `${parsed.meta.startDate} to ${parsed.meta.endDate}`
+                : 'Broker P&L Report';
+
+            const allTrades = parsed.pnlRows.map((row, idx) => {
+                const entryP = Number(row.entryPrice) || 0;
+                const exitP = Number(row.exitPrice) || 0;
+                const sl = (defaultSlPct > 0 && entryP > 0) ? Number((entryP * (1 - defaultSlPct / 100)).toFixed(2)) : 0;
+                const isMcx = /GOLDPETAL|CRUDEOIL|SILVER|GOLD|COPPER|NATURALGAS|ZINC/i.test(row.rawScrip);
+                const exchange = isMcx ? 'MCX' : 'NSE';
+                const setupLabel = row.bucket === 'futures' ? 'Futures / Options (P&L)' : (row.bucket === 'intraday' ? 'Intraday Equity (P&L)' : 'Swing Delivery (P&L)');
+                const sig = `PNL_${row.bucket}_${row.ticker}_${row.qty}_${entryP.toFixed(2)}_${exitP.toFixed(2)}_${idx}`;
+
+                return {
+                    id: 'tr_pnl_' + stmtDate.replace(/-/g, '') + '_' + idx + '_' + Math.random().toString(36).substr(2, 4),
+                    ticker: row.ticker,
+                    direction: 'LONG',
+                    exchange,
+                    timeframe: row.bucket === 'delivery' ? 'Daily' : 'Intraday',
+                    segment: row.bucket === 'futures' ? 'FUTURES' : 'CAPITAL',
+                    orderType: row.bucket === 'delivery' ? 'Delivery' : 'Intraday',
+                    bucket: row.bucket,
+                    entryDate: stmtDate,
+                    entryPrice: Number(entryP.toFixed(4)),
+                    qty: row.qty,
+                    currentQty: 0,
+                    stoploss: sl,
+                    initialStoploss: sl,
+                    setup: setupLabel,
+                    marketRegime: 'Confirmed Uptrend',
+                    status: 'CLOSED',
+                    exitDate: stmtDate,
+                    exitPrice: Number(exitP.toFixed(4)),
+                    exitReason: 'Broker P&L Import',
+                    scaleInEntries: [],
+                    partialExits: [],
+                    slHistory: [],
+                    charges: Number((row.charges || 0).toFixed(2)),
+                    excludeCharges: !includeCharges,
+                    mistakes: ['None'],
+                    brokerOrderIds: [sig],
+                    entryNotes: `${row.companyName || row.ticker} · Imported from Broker P&L (${rangeNote})`
+                };
+            });
+
+            const counts = {
+                rawExecs: parsed.pnlRows.length,
+                zeroQtyCount: 0,
+                consolidatedLegs: parsed.pnlRows.length,
+                deliveryClosed: allTrades.filter(t => t.bucket === 'delivery').length,
+                deliveryOpen: 0,
+                intradayTotal: allTrades.filter(t => t.bucket === 'intraday').length,
+                futuresTotal: allTrades.filter(t => t.bucket === 'futures').length,
+                prePeriodCount: 0
+            };
+
+            const filtered = allTrades.filter(t => {
+                if (t.bucket === 'delivery' && !includeSegments.delivery) return false;
+                if (t.bucket === 'intraday' && !includeSegments.intraday) return false;
+                if (t.bucket === 'futures' && !includeSegments.futures) return false;
+                return true;
+            });
+
+            return {
+                trades: filtered,
+                prePeriodExits: [],
+                counts,
+                meta: parsed.meta || {}
+            };
+        }
 
         const rawExecs = (parsed?.executions || []).map(x => ({ ...x }));
 
@@ -10159,8 +10358,8 @@
                 try {
                     const matrix = readSpreadsheetMatrixFromArrayBuffer(ev.target.result, file.name);
                     const parsed = parseBrokerMatrixToExecutions(matrix);
-                    if (!parsed || parsed.executions.length === 0) {
-                        showToast('Could not detect Angel One / Broker TradeBook columns (Scrip/Contract, Buy/Sell, Quantity, Date).', 'error');
+                    if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0))) {
+                        showToast('Could not detect Angel One TradeBook or P&L Report columns.', 'error');
                         return;
                     }
                     activeBrokerParsedData = parsed;
@@ -10182,8 +10381,8 @@
             }
             const matrix = parseCsvToMatrix(txt);
             const parsed = parseBrokerMatrixToExecutions(matrix);
-            if (!parsed || parsed.executions.length === 0) {
-                showToast('Could not find TradeBook header (Scrip/Contract, Buy/Sell, Quantity, Date) in pasted CSV.', 'error');
+            if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0))) {
+                showToast('Could not find TradeBook or P&L Report header in pasted CSV.', 'error');
                 return;
             }
             activeBrokerParsedData = parsed;
