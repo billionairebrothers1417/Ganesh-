@@ -445,6 +445,7 @@
                 <button id="btn-toggle-open-view" class="btn btn-secondary btn-sm btn-view-mode-toggle" title="Switch between Mobile Cards and Table view">
                     <span class="view-mode-icon">📱</span> <span class="view-mode-text">Cards View</span>
                 </button>
+                <button id="btn-apply-10pct-sl" class="btn btn-secondary btn-sm" title="Shift Stoploss to Cost for all open stocks up 10%+">🛡️ Trail 10%+ SL</button>
             </div>
             <div class="open-toolbar-right">
                 <span id="live-status-indicator" class="market-live-pill" style="font-size:0.72rem;">
@@ -472,9 +473,10 @@
                         <th class="num">Open Qty</th>
                         <th class="num">Exposure</th>
                         <th class="num">Size %</th>
-                        <th class="num cmp-col">SL (₹)</th>
+                        <th class="num">Initial SL (₹)</th>
+                        <th class="num cmp-col">New SL (₹)</th>
                         <th class="num">SL %</th>
-                        <th class="num">Risk %</th>
+                        <th class="num">Open Risk</th>
                         <th>Setup</th>
                         <th class="num cmp-col">CMP (₹)</th>
                         <th class="num">Running P&amp;L</th>
@@ -490,7 +492,7 @@
                         <td class="sticky-col" colspan="4"><strong>Total Open Portfolio</strong></td>
                         <td class="num"><strong id="ot-amount">—</strong></td>
                         <td class="num"><strong id="ot-pos-size">—</strong></td>
-                        <td colspan="2"></td>
+                        <td colspan="3"></td>
                         <td class="num"><strong id="ot-risk">—</strong></td>
                         <td></td>
                         <td></td>
@@ -2473,6 +2475,8 @@
                     </div>
                 </div>
             </div>
+
+            <div id="shift-sl-10pct-hint" class="shift-sl-hint-banner hidden"></div>
 
             <div class="form-group">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px; margin-bottom:4px;">

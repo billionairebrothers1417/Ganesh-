@@ -1720,8 +1720,10 @@
         state.diaryNotes = norm.diaryNotes;
         state.lastModified = norm.lastModified || Date.now();
 
-        // Save locally preserving remote timestamp without triggering cloud echo loop
-        saveState(false, true);
+        const autoShifted = evaluateAllAutoCostTrailingSL(false);
+
+        // Save locally preserving remote timestamp unless auto-trail updated SL
+        saveState(autoShifted > 0, autoShifted === 0);
         applyTheme(state.settings.theme || 'light-white', false, false);
         applyFontSize(state.settings.fontSize || 'comfortable', false, false);
         renderAll();
@@ -2543,9 +2545,19 @@
         const initialRiskPerShare = Math.abs(initialEntryPrice - initialSL);
         const initialRiskAmount = initialRiskPerShare * initialQty;
 
-        // Stoploss % relative to current average entry price
-        const currentRiskPerShare = Math.abs(weightedAvgPrice - currentSL);
-        const slPct = weightedAvgPrice > 0 ? (currentRiskPerShare / weightedAvgPrice) * 100 : 0;
+        // Stoploss Risk % relative to weighted average entry price (0% once New SL is at or better than Cost)
+        let slPct = 0;
+        if (weightedAvgPrice > 0) {
+            if (isLong) {
+                slPct = (currentSL >= weightedAvgPrice - 0.01)
+                    ? 0
+                    : ((weightedAvgPrice - currentSL) / weightedAvgPrice) * 100;
+            } else {
+                slPct = (currentSL > 0 && currentSL <= weightedAvgPrice + 0.01)
+                    ? 0
+                    : (currentSL > 0 ? ((currentSL - weightedAvgPrice) / weightedAvgPrice) * 100 : 100);
+            }
+        }
 
         // Calculate all partial sales (Trims)
         let totalTrimmedQty = 0;
@@ -2582,9 +2594,12 @@
             const today = new Date();
             const daysHeld = Math.max(0, Math.floor((today - entryD) / (1000 * 60 * 60 * 24)));
 
-            const openRiskAmount = (isLong && cmp > currentSL) || (!isLong && cmp < currentSL)
-                ? Math.abs(cmp - currentSL) * currentActiveQty
-                : 0;
+            // Capital at risk from Cost (Weighted Avg Price) to active New SL (₹0 when Risk-Free at/above Cost)
+            const openRiskAmount = isLong
+                ? (currentSL < weightedAvgPrice - 0.01 ? Math.max(0, (weightedAvgPrice - currentSL) * currentActiveQty) : 0)
+                : ((currentSL <= 0 || currentSL > weightedAvgPrice + 0.01)
+                    ? Math.max(0, (currentSL > 0 ? (currentSL - weightedAvgPrice) : weightedAvgPrice) * currentActiveQty)
+                    : 0);
 
             return {
                 isLong,
@@ -2658,9 +2673,9 @@
         return metrics.isLong ? (sl >= cost - 0.01) : (sl <= cost + 0.01);
     }
 
-    function evaluateAutoCostTrailingSL(trade, showNotify = true) {
+    function evaluateAutoCostTrailingSL(trade, showNotify = true, forceManual = false) {
         if (!trade || trade.status !== 'OPEN') return false;
-        if (state.settings.autoCostTrailEnabled === false) return false;
+        if (state.settings.autoCostTrailEnabled === false && !forceManual) return false;
 
         const triggerPct = Number(state.settings.autoCostTrailPct) > 0 ? Number(state.settings.autoCostTrailPct) : 10;
         const m = calculateTradeMetrics(trade);
@@ -2697,11 +2712,11 @@
         return true;
     }
 
-    function evaluateAllAutoCostTrailingSL(showNotify = false) {
-        if (state.settings.autoCostTrailEnabled === false) return 0;
+    function evaluateAllAutoCostTrailingSL(showNotify = false, forceManual = false) {
+        if (state.settings.autoCostTrailEnabled === false && !forceManual) return 0;
         let shifted = 0;
         state.trades.forEach(t => {
-            if (t.status === 'OPEN' && evaluateAutoCostTrailingSL(t, false)) {
+            if (t.status === 'OPEN' && evaluateAutoCostTrailingSL(t, false, forceManual)) {
                 shifted++;
             }
         });
@@ -3011,12 +3026,17 @@
                 scaleBadge = `<span class="tag-badge tag-badge-direction direction-long" style="font-size:0.65rem; padding:1px 5px;">+${totalAdded} Add (${t.scaleInEntries.length}L)</span>`;
             }
 
+            const isRiskFree = isTradeSlAtCostOrBetter(t, m);
+            const initSl = Number(t.initialStoploss || t.stoploss || 0);
+            const slMoved = initSl > 0 && Math.abs(initSl - (Number(t.stoploss) || 0)) > 0.01;
+
             return `
                 <div class="mobile-trade-card" data-id="${t.id}">
                     <div class="mob-card-header">
                         <div class="mob-card-ticker-group">
                             <span class="mob-card-ticker">${escapeHtml(t.ticker)}</span>
                             ${dirBadge}
+                            ${isRiskFree ? '<span class="risk-free-badge">🛡️ RISK-FREE</span>' : ''}
                             ${scaleBadge}
                             ${hasTrim ? `<span class="text-warn" style="font-size:0.72rem; font-weight:700;">(Trimmed)</span>` : ''}
                         </div>
@@ -3037,10 +3057,16 @@
                             <span class="mob-grid-value mono">${m.currentQty}</span>
                         </div>
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">Stoploss</span>
-                            <span class="mob-grid-value mono ${m.slPct > 8 && !isTradeSlAtCostOrBetter(t, m) ? 'text-warn' : ''}">
+                            <span class="mob-grid-label">New SL ${slMoved ? `(Init ₹${formatNumber(initSl)})` : ''}</span>
+                            <span class="mob-grid-value mono ${isRiskFree ? 'text-win' : (m.slPct > 8 ? 'text-warn' : '')}">
                                 ₹${formatNumber(t.stoploss)} (${m.slPct.toFixed(1)}%)
-                                ${isTradeSlAtCostOrBetter(t, m) ? '<span class="badge" style="background:rgba(16,185,129,0.14); color:#10b981; font-size:0.62rem; margin-left:4px;">🛡️ Cost SL</span>' : ''}
+                                ${isRiskFree ? '<span class="risk-free-badge" style="margin-left:4px;">🛡️ RISK-FREE</span>' : ''}
+                            </span>
+                        </div>
+                        <div class="mob-grid-item">
+                            <span class="mob-grid-label">Open Risk</span>
+                            <span class="mob-grid-value mono ${isRiskFree ? 'text-win' : 'text-loss'}">
+                                ${isRiskFree ? '₹0 (Risk-Free)' : `${formatCurrency(m.openRiskAmount, false)} (${tradeRiskPct.toFixed(1)}%)`}
                             </span>
                         </div>
                         <div class="mob-grid-item">
@@ -3186,12 +3212,20 @@
                 trimBadge = `<span class="text-warn" style="font-size:0.75rem;">(Trimmed)</span>`;
             }
 
+            const isRiskFree = isTradeSlAtCostOrBetter(t, m);
+            const initSl = Number(t.initialStoploss || t.stoploss || 0);
+            const slMoved = initSl > 0 && Math.abs(initSl - (Number(t.stoploss) || 0)) > 0.01;
+            const openRiskHtml = isRiskFree
+                ? `<span class="text-win" style="font-weight:700;">₹0</span><div style="font-size:0.65rem; color:#059669; font-weight:700;">0.0%</div>`
+                : `<span>${formatCurrency(m.openRiskAmount, false)}</span><div style="font-size:0.65rem; color:var(--text-muted);">${tradeRiskPct.toFixed(1)}%</div>`;
+
             rowsHtml += `
                 <tr data-id="${t.id}">
-                    <td class="sticky-col">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                    <td class="sticky-col ot-symbol-cell">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <strong title="${escapeHtml(t.marketRegime || '')}">${escapeHtml(t.ticker)}</strong>
                             ${dirBadge}
+                            ${isRiskFree ? '<span class="risk-free-badge">🛡️ RISK-FREE</span>' : ''}
                         </div>
                     </td>
                     <td>${t.entryDate || '—'}</td>
@@ -3206,12 +3240,13 @@
                     </td>
                     <td class="num">${formatNumber(m.remainingCost)}</td>
                     <td class="num">${posSizePct.toFixed(1)}%</td>
-                    <td class="num cmp-col">
-                        <input type="number" step="0.05" class="inline-sl-input" data-id="${t.id}" value="${t.stoploss || ''}" title="Edit Stoploss" placeholder="${t.stoploss}">
-                        ${isTradeSlAtCostOrBetter(t, m) ? '<div style="font-size:0.65rem; color:#10b981; font-weight:700; margin-top:2px;">🛡️ Cost SL</div>' : ''}
+                    <td class="num sl-initial-val">${initSl > 0 ? formatNumber(initSl) : '—'}</td>
+                    <td class="num cmp-col ot-newsl-cell">
+                        <input type="number" step="0.05" class="inline-sl-input ${isRiskFree ? 'is-risk-free' : ''}" data-id="${t.id}" value="${t.stoploss || ''}" title="Edit New SL" placeholder="${t.stoploss}">
+                        ${isRiskFree ? '<div class="ot-sl-status" style="margin-top:2px;"><span class="risk-free-badge">🛡️ RISK-FREE</span></div>' : (slMoved ? '<div class="ot-sl-status" style="font-size:0.65rem; color:var(--accent-primary); font-weight:700; margin-top:2px;">↗ Trailed</div>' : '<div class="ot-sl-status"></div>')}
                     </td>
-                    <td class="num ${m.slPct > 8 ? 'text-warn' : ''}">${m.slPct.toFixed(1)}%</td>
-                    <td class="num">${tradeRiskPct.toFixed(1)}%</td>
+                    <td class="num ot-slpct-cell ${isRiskFree ? 'text-win' : (m.slPct > 8 ? 'text-warn' : '')}">${m.slPct.toFixed(1)}%</td>
+                    <td class="num ot-risk-cell">${openRiskHtml}</td>
                     <td>
                         <span class="setup-pill" style="${setupStyle}" title="${escapeHtml(t.setup || '')}">${escapeHtml(t.setup || '—')}</span>
                     </td>
@@ -3222,9 +3257,9 @@
                             <a href="https://www.google.com/finance/quote/${encodeURIComponent(t.ticker)}:NSE" target="_blank" rel="noopener noreferrer" class="btn-gf-link" title="Open ${escapeHtml(t.ticker)} on Google Finance">📈</a>
                         </div>
                     </td>
-                    <td class="num ${profitClass}"><strong>${formatNumber(m.totalRunningProfit)}</strong></td>
-                    <td class="num ${profitClass}">${formatPercent(m.runningPct)}</td>
-                    <td class="num ${rClass}"><strong>${formatR(m.currentR)}</strong></td>
+                    <td class="num ot-pnl-cell ${profitClass}"><strong>${formatNumber(m.totalRunningProfit)}</strong></td>
+                    <td class="num ot-pnlpct-cell ${profitClass}">${formatPercent(m.runningPct)}</td>
+                    <td class="num ot-r-cell ${rClass}"><strong>${formatR(m.currentR)}</strong></td>
                     <td class="num">${m.daysHeld}d</td>
                     <td class="action-col">
                         <div class="table-actions">
@@ -3247,11 +3282,11 @@
         const totalRiskPct = summary.totalPortfolioValue > 0 ? (totalRiskAmt / summary.totalPortfolioValue) * 100 : 0;
         const totalRunningPct = totalAmount > 0 ? (totalRunningRs / totalAmount) * 100 : 0;
 
-        updateOpenTotals(totalAmount, totalPosSize, totalRiskPct, totalRunningRs, totalRunningPct);
+        updateOpenTotals(totalAmount, totalPosSize, totalRiskPct, totalRunningRs, totalRunningPct, totalRiskAmt);
         attachOpenTableListeners();
     }
 
-    function updateOpenTotals(amount, posSizePct, riskPct, runningRs, runningPct) {
+    function updateOpenTotals(amount, posSizePct, riskPct, runningRs, runningPct, riskAmt = 0) {
         const elAmount = document.getElementById('ot-amount');
         const elPosSize = document.getElementById('ot-pos-size');
         const elRisk = document.getElementById('ot-risk');
@@ -3260,7 +3295,10 @@
 
         if (elAmount) elAmount.textContent = formatCurrency(amount);
         if (elPosSize) elPosSize.textContent = `${posSizePct.toFixed(1)}%`;
-        if (elRisk) elRisk.textContent = `${riskPct.toFixed(1)}%`;
+        if (elRisk) {
+            elRisk.textContent = riskAmt > 0 ? `${formatCurrency(riskAmt)} (${riskPct.toFixed(1)}%)` : '₹0 (0.0%)';
+            elRisk.className = riskAmt <= 0 ? 'text-win' : '';
+        }
         if (elRunning) {
             elRunning.textContent = formatCurrency(runningRs);
             elRunning.className = `num ${runningRs >= 0 ? 'text-win' : 'text-loss'}`;
@@ -3280,11 +3318,33 @@
 
         const profitClass = m.totalRunningProfit >= 0 ? 'text-win' : 'text-loss';
         const rClass = m.currentR >= 0 ? 'text-win' : 'text-loss';
+        const isRiskFree = isTradeSlAtCostOrBetter(trade, m);
+        const initSl = Number(trade.initialStoploss || trade.stoploss || 0);
+        const slMoved = initSl > 0 && Math.abs(initSl - (Number(trade.stoploss) || 0)) > 0.01;
+        const tradeRiskPct = summary.totalPortfolioValue > 0 ? (m.openRiskAmount / summary.totalPortfolioValue) * 100 : 0;
 
-        // Update stoploss cell if present
+        // Update Symbol Risk-Free badge
+        const symCell = row.querySelector('.ot-symbol-cell > div');
+        if (symCell) {
+            let existingBadge = symCell.querySelector('.risk-free-badge');
+            if (isRiskFree && !existingBadge) {
+                symCell.insertAdjacentHTML('beforeend', '<span class="risk-free-badge">🛡️ RISK-FREE</span>');
+            } else if (!isRiskFree && existingBadge) {
+                existingBadge.remove();
+            }
+        }
+
+        // Update stoploss input & badge if present
         const slInput = row.querySelector('.inline-sl-input');
-        if (slInput && document.activeElement !== slInput) {
-            slInput.value = trade.stoploss || '';
+        if (slInput) {
+            if (document.activeElement !== slInput) slInput.value = trade.stoploss || '';
+            slInput.classList.toggle('is-risk-free', isRiskFree);
+        }
+        const slStatusEl = row.querySelector('.ot-sl-status');
+        if (slStatusEl) {
+            slStatusEl.innerHTML = isRiskFree
+                ? '<span class="risk-free-badge">🛡️ RISK-FREE</span>'
+                : (slMoved ? '<span style="font-size:0.65rem; color:var(--accent-primary); font-weight:700;">↗ Trailed</span>' : '');
         }
 
         // Update CMP input if not actively focused
@@ -3293,28 +3353,35 @@
             cmpInput.value = trade.cmp || m.weightedAvgPrice;
         }
 
-        // Update running P&L, %, R
-        const cells = row.querySelectorAll('td');
-        // cell indexes: 0:ticker, 1:date, 2:avg, 3:qty, 4:amt, 5:posSize, 6:sl, 7:slPct, 8:riskPct, 9:setup, 10:cmp, 11:pnl, 12:pnlPct, 13:R, 14:days, 15:actions
-        if (cells[7]) cells[7].textContent = `${m.slPct.toFixed(1)}%`;
-        if (cells[8]) {
-            const tradeRiskPct = summary.totalPortfolioValue > 0 ? (m.openRiskAmount / summary.totalPortfolioValue) * 100 : 0;
-            cells[8].textContent = `${tradeRiskPct.toFixed(1)}%`;
+        // Update SL %, Open Risk, Running P&L, %, R by explicit cell class
+        const slPctCell = row.querySelector('.ot-slpct-cell');
+        if (slPctCell) {
+            slPctCell.textContent = `${m.slPct.toFixed(1)}%`;
+            slPctCell.className = `num ot-slpct-cell ${isRiskFree ? 'text-win' : (m.slPct > 8 ? 'text-warn' : '')}`;
         }
-        if (cells[11]) {
-            cells[11].innerHTML = `<strong>${formatNumber(m.totalRunningProfit)}</strong>`;
-            cells[11].className = `num ${profitClass}`;
+        const riskCell = row.querySelector('.ot-risk-cell');
+        if (riskCell) {
+            riskCell.innerHTML = isRiskFree
+                ? `<span class="text-win" style="font-weight:700;">₹0</span><div style="font-size:0.65rem; color:#059669; font-weight:700;">0.0%</div>`
+                : `<span>${formatCurrency(m.openRiskAmount, false)}</span><div style="font-size:0.65rem; color:var(--text-muted);">${tradeRiskPct.toFixed(1)}%</div>`;
         }
-        if (cells[12]) {
-            cells[12].textContent = formatPercent(m.runningPct);
-            cells[12].className = `num ${profitClass}`;
+        const pnlCell = row.querySelector('.ot-pnl-cell');
+        if (pnlCell) {
+            pnlCell.innerHTML = `<strong>${formatNumber(m.totalRunningProfit)}</strong>`;
+            pnlCell.className = `num ot-pnl-cell ${profitClass}`;
         }
-        if (cells[13]) {
-            cells[13].innerHTML = `<strong>${formatR(m.currentR)}</strong>`;
-            cells[13].className = `num ${rClass}`;
+        const pnlPctCell = row.querySelector('.ot-pnlpct-cell');
+        if (pnlPctCell) {
+            pnlPctCell.textContent = formatPercent(m.runningPct);
+            pnlPctCell.className = `num ot-pnlpct-cell ${profitClass}`;
+        }
+        const rCell = row.querySelector('.ot-r-cell');
+        if (rCell) {
+            rCell.innerHTML = `<strong>${formatR(m.currentR)}</strong>`;
+            rCell.className = `num ot-r-cell ${rClass}`;
         }
 
-        // Update footer totals
+        // Update footer totals and Positions KPI header
         const openTrades = state.trades.filter(t => t.status === 'OPEN');
         let totalAmount = 0;
         let totalRiskAmt = 0;
@@ -3328,7 +3395,8 @@
         const totalPosSize = summary.totalPortfolioValue > 0 ? (totalAmount / summary.totalPortfolioValue) * 100 : 0;
         const totalRiskPct = summary.totalPortfolioValue > 0 ? (totalRiskAmt / summary.totalPortfolioValue) * 100 : 0;
         const totalRunningPct = totalAmount > 0 ? (totalRunningRs / totalAmount) * 100 : 0;
-        updateOpenTotals(totalAmount, totalPosSize, totalRiskPct, totalRunningRs, totalRunningPct);
+        updateOpenTotals(totalAmount, totalPosSize, totalRiskPct, totalRunningRs, totalRunningPct, totalRiskAmt);
+        renderPositionsHeader();
     }
 
     function attachOpenTableListeners() {
@@ -3347,6 +3415,7 @@
                         updateRowMetricsInDOM(id, trade);
                         if (autoMoved) {
                             renderOpenTrades();
+                            renderClosedTrades();
                             renderActivityFeed();
                         }
                     }
@@ -3363,10 +3432,27 @@
                 if (!isNaN(val) && val >= 0) {
                     const trade = state.trades.find(t => t.id === id);
                     if (trade) {
+                        const prevSl = Number(trade.stoploss) || 0;
+                        if (!trade.initialStoploss && prevSl > 0) {
+                            trade.initialStoploss = prevSl;
+                        }
+                        if (e.type === 'change' && Math.abs(val - prevSl) >= 0.01 && val > 0) {
+                            if (!Array.isArray(trade.slHistory)) trade.slHistory = [];
+                            trade.slHistory.push({
+                                date: new Date().toISOString().split('T')[0],
+                                oldSl: prevSl,
+                                newSl: val,
+                                reason: 'Inline New SL Edit'
+                            });
+                        }
                         trade.stoploss = val;
                         saveState();
                         renderSummaryBar();
                         updateRowMetricsInDOM(id, trade);
+                        if (e.type === 'change') {
+                            renderOpenTradeCards(state.trades.filter(t => t.status === 'OPEN'));
+                            renderClosedTrades();
+                        }
                     }
                 }
             };
@@ -3684,6 +3770,22 @@
             fetchAllOpenLiveCMPs(false);
         });
 
+        const btnApply10PctSl = document.getElementById('btn-apply-10pct-sl');
+        btnApply10PctSl?.addEventListener('click', () => {
+            const pct = Number(state.settings.autoCostTrailPct) > 0 ? Number(state.settings.autoCostTrailPct) : 10;
+            const shifted = evaluateAllAutoCostTrailingSL(false, true);
+            if (shifted > 0) {
+                saveState();
+                renderSummaryBar();
+                renderOpenTrades();
+                renderClosedTrades();
+                renderActivityFeed();
+                showToast(`🛡️ ${shifted} stock(s) crossed +${pct}% profit — New SL moved to Cost (Risk-Free)!`, 'success');
+            } else {
+                showToast(`All open stocks with +${pct}%+ profit are already Risk-Free at Cost SL.`, 'info');
+            }
+        });
+
         const chkAutoRefresh = document.getElementById('chk-auto-refresh-cmp');
         chkAutoRefresh?.addEventListener('change', (e) => {
             if (e.target.checked) {
@@ -3755,6 +3857,8 @@
             const rVal = isOpen ? m.currentR : m.finalR;
             const profitClass = netVal >= 0 ? 'pnl-win' : 'pnl-loss';
             const sign = netVal >= 0 ? '+' : '';
+            const isRiskFree = isOpen && isTradeSlAtCostOrBetter(t, m);
+            const activeSl = isOpen ? (t.stoploss || t.initialStoploss) : (t.initialStoploss || t.stoploss);
 
             return `
                 <div class="mobile-trade-card" data-id="${t.id}">
@@ -3763,6 +3867,7 @@
                             <span class="mob-card-ticker">${escapeHtml(t.ticker)}</span>
                             <span class="badge" style="background:var(--bg-elevated); color:var(--text-sub); font-size:0.68rem;">NSE · ${dirLabel}</span>
                             ${isOpen ? '<span class="tag-badge direction-long" style="font-size:0.65rem;">OPEN</span>' : ''}
+                            ${isRiskFree ? '<span class="risk-free-badge">🛡️ RISK-FREE</span>' : ''}
                         </div>
                         <span class="setup-pill" style="${setupStyle} font-size:0.72rem; padding:2px 8px;">${escapeHtml(t.setup || 'Daily')}</span>
                     </div>
@@ -3777,8 +3882,8 @@
                             <span class="mob-grid-value mono">₹${formatNumber(m.weightedAvgPrice)}</span>
                         </div>
                         <div class="mob-grid-item">
-                            <span class="mob-grid-label">SL</span>
-                            <span class="mob-grid-value mono">₹${formatNumber(t.stoploss || t.initialStoploss)}</span>
+                            <span class="mob-grid-label">${isOpen ? 'New SL' : 'SL'}</span>
+                            <span class="mob-grid-value mono ${isRiskFree ? 'text-win' : ''}">₹${formatNumber(activeSl)} ${isRiskFree ? '<span class="risk-free-badge" style="margin-left:3px;">🛡️ RISK-FREE</span>' : ''}</span>
                         </div>
                         <div class="mob-grid-item">
                             <span class="mob-grid-label">Qty</span>
@@ -3801,6 +3906,7 @@
 
                     <div class="mob-card-actions">
                         <button type="button" class="mob-action-btn ${isOpen ? 'btn-edit-trade' : 'btn-edit-closed-trade'}" data-id="${t.id}">✏️ Edit</button>
+                        ${isOpen ? `<button type="button" class="mob-action-btn btn-shift-sl" data-id="${t.id}">🛡️ New SL</button>` : ''}
                         <button type="button" class="mob-action-btn btn-trade-details" data-id="${t.id}">👁️ Details</button>
                     </div>
                 </div>
@@ -3873,6 +3979,9 @@
             const netVal = isOpen ? m.totalRunningProfit : m.netRealizedProfit;
             const qtyVal = m.totalBoughtQty || t.qty || 0;
             const slVal = isOpen ? (t.stoploss || t.initialStoploss) : (t.initialStoploss || t.stoploss);
+            const initSl = Number(t.initialStoploss || t.stoploss || 0);
+            const slMoved = isOpen && initSl > 0 && Math.abs(initSl - Number(slVal || 0)) > 0.01;
+            const isRiskFree = isOpen && isTradeSlAtCostOrBetter(t, m);
 
             totalQty += qtyVal;
             totalGL += netVal;
@@ -3881,7 +3990,7 @@
             const glClass = isWin ? 'text-win' : (netVal < 0 ? 'text-loss' : '');
             const rowNum = tradesSortAsc ? (idx + 1) : (trades.length - idx);
             const statusPill = isOpen
-                ? `<span class="tag-badge direction-long" style="font-size:0.7rem;">OPEN</span>`
+                ? `<span class="tag-badge direction-long" style="font-size:0.7rem;">OPEN</span>${isRiskFree ? ' <span class="risk-free-badge" style="margin-left:3px;">🛡️ RISK-FREE</span>' : ''}`
                 : `<span class="setup-pill" style="${getSetupColorStyle(t.setup)}">${escapeHtml(t.setup || 'Closed')}</span>`;
 
             rowsHtml += `
@@ -3889,6 +3998,7 @@
                     <td class="num text-muted">${rowNum}</td>
                     <td class="sticky-col">
                         <button type="button" class="cj-symbol-link btn-trade-details" data-id="${t.id}">${escapeHtml(t.ticker)}</button>
+                        ${isRiskFree ? '<span class="risk-free-badge" style="margin-left:4px;">🛡️ RISK-FREE</span>' : ''}
                     </td>
                     <td>${escapeHtml(t.exchange || 'NSE')}</td>
                     <td>${m.isLong ? 'Long' : 'Short'}</td>
@@ -3896,12 +4006,17 @@
                     <td>${t.entryDate || '—'}</td>
                     <td class="num">${qtyVal}</td>
                     <td class="num">${formatNumber(m.weightedAvgPrice)}</td>
-                    <td class="num">${formatNumber(slVal)}</td>
+                    <td class="num ${isRiskFree ? 'text-win' : ''}">
+                        <strong>${formatNumber(slVal)}</strong>
+                        ${slMoved ? `<div class="text-muted" style="font-size:0.66rem;">Init: ₹${formatNumber(initSl)}</div>` : ''}
+                        ${isRiskFree ? '<div style="margin-top:2px;"><span class="risk-free-badge">🛡️ RISK-FREE</span></div>' : ''}
+                    </td>
                     <td class="num ${glClass}"><strong>${formatNumber(netVal, 0)}</strong></td>
                     <td>${statusPill}</td>
                     <td class="action-col">
                         <div class="table-actions">
                             <button class="btn-tbl-action btn-secondary ${isOpen ? 'btn-edit-trade' : 'btn-edit-closed-trade'}" data-id="${t.id}" title="Edit or Delete Trade">✏️ Edit</button>
+                            ${isOpen ? `<button class="btn-tbl-action btn-secondary btn-shift-sl" data-id="${t.id}" title="Trail / Shift Stoploss (New SL)">🛡️ New SL</button>` : ''}
                             <button class="btn-tbl-icon btn-trade-details" data-id="${t.id}" title="View Dossier">👁️</button>
                         </div>
                     </td>
@@ -3990,6 +4105,13 @@
             btn.addEventListener('click', (e) => {
                 const id = e.currentTarget.getAttribute('data-id');
                 openEditTradeModal(id);
+            });
+        });
+
+        document.querySelectorAll('#content-closed .btn-shift-sl').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const id = e.currentTarget.getAttribute('data-id');
+                openShiftSlModal(id);
             });
         });
 
@@ -8254,15 +8376,44 @@
         const curSlEl = document.getElementById('shift-sl-current');
         const newSlInput = document.getElementById('shift-sl-new-price');
         const dateInput = document.getElementById('shift-sl-date');
+        const reasonSelect = document.getElementById('shift-sl-reason');
+        const hintBanner = document.getElementById('shift-sl-10pct-hint');
         const histWrap = document.getElementById('shift-sl-history-wrap');
         const histList = document.getElementById('shift-sl-history-list');
 
+        const cmpVal = Number(trade.cmp || m.weightedAvgPrice);
+        const movePct = m.weightedAvgPrice > 0
+            ? (m.isLong ? ((cmpVal - m.weightedAvgPrice) / m.weightedAvgPrice) * 100 : ((m.weightedAvgPrice - cmpVal) / m.weightedAvgPrice) * 100)
+            : 0;
+        const triggerPct = Number(state.settings.autoCostTrailPct) > 0 ? Number(state.settings.autoCostTrailPct) : 10;
+        const isRiskFree = isTradeSlAtCostOrBetter(trade, m);
+
         if (titleEl) titleEl.textContent = `🛡️ New SL / Trail SL — ${trade.ticker}`;
         if (avgEl) avgEl.textContent = formatCurrency(m.weightedAvgPrice);
-        if (cmpEl) cmpEl.textContent = formatCurrency(trade.cmp || m.weightedAvgPrice);
+        if (cmpEl) cmpEl.textContent = `${formatCurrency(cmpVal)} (${movePct >= 0 ? '+' : ''}${movePct.toFixed(1)}%)`;
         if (initSlEl) initSlEl.textContent = trade.initialStoploss ? formatCurrency(trade.initialStoploss) : '—';
-        if (curSlEl) curSlEl.textContent = `${formatCurrency(trade.stoploss)} (${m.slPct.toFixed(1)}%)`;
-        if (newSlInput) newSlInput.value = trade.stoploss || '';
+        if (curSlEl) {
+            curSlEl.innerHTML = `${formatCurrency(trade.stoploss)} (${m.slPct.toFixed(1)}%) ${isRiskFree ? '<span class="risk-free-badge" style="margin-left:4px;">🛡️ RISK-FREE</span>' : ''}`;
+            curSlEl.className = `preview-value mono ${isRiskFree ? 'text-win' : 'text-loss'}`;
+        }
+        if (newSlInput) {
+            newSlInput.value = (movePct + 1e-6 >= triggerPct && !isRiskFree)
+                ? m.weightedAvgPrice.toFixed(2)
+                : (trade.stoploss || '');
+        }
+        if (hintBanner) {
+            if (movePct + 1e-6 >= triggerPct && !isRiskFree) {
+                hintBanner.innerHTML = `🎯 Running profit <strong>+${movePct.toFixed(1)}%</strong> (≥ +${triggerPct}%) — Cost SL (<strong>₹${formatNumber(m.weightedAvgPrice)}</strong>) auto-suggested! Confirm to make Open Risk <strong>₹0 (RISK-FREE)</strong>.`;
+                hintBanner.classList.remove('hidden');
+                if (reasonSelect) reasonSelect.value = 'Moved to Breakeven (Risk-Free)';
+            } else if (isRiskFree) {
+                hintBanner.innerHTML = `🛡️ This trade is already <strong>RISK-FREE</strong> (SL at/above Cost · Open Risk: ₹0).`;
+                hintBanner.classList.remove('hidden');
+            } else {
+                hintBanner.innerHTML = '';
+                hintBanner.classList.add('hidden');
+            }
+        }
         if (dateInput) dateInput.value = new Date().toISOString().split('T')[0];
 
         if (histWrap && histList) {
@@ -8304,11 +8455,14 @@
         const protectedRs = protectedPerShare * m.currentQty;
         const newSlDistPct = m.weightedAvgPrice > 0 ? (Math.abs(m.weightedAvgPrice - newSl) / m.weightedAvgPrice) * 100 : 0;
         const protectedR = m.initialRiskAmount > 0 ? (protectedRs / m.initialRiskAmount) : 0;
+        const isRiskFreeNew = isLong ? (newSl >= m.weightedAvgPrice - 0.01) : (newSl <= m.weightedAvgPrice + 0.01);
 
-        if (protectedRs >= 0) {
-            previewEl.innerHTML = `New SL: <strong class="text-win">₹${formatNumber(newSl)}</strong> · Locks minimum <strong class="text-win">${formatCurrency(protectedRs)} (${protectedR.toFixed(2)}R)</strong> profit!`;
+        if (isRiskFreeNew) {
+            const lockedProfit = Math.max(0, protectedRs);
+            const lockedR = Math.max(0, protectedR);
+            previewEl.innerHTML = `New SL: <strong class="text-win">₹${formatNumber(newSl)}</strong> · <span class="risk-free-badge">🛡️ RISK-FREE</span> · New Open Risk: <strong class="text-win">₹0 (0.0%)</strong>${lockedProfit > 0.5 ? ` · Locks <strong class="text-win">${formatCurrency(lockedProfit)} (${lockedR.toFixed(2)}R)</strong>!` : ''}`;
         } else {
-            previewEl.innerHTML = `New SL: <strong>₹${formatNumber(newSl)}</strong> (${newSlDistPct.toFixed(1)}% below cost) · Open Risk: <strong class="text-loss">${formatCurrency(Math.abs(protectedRs))}</strong>`;
+            previewEl.innerHTML = `New SL: <strong>₹${formatNumber(newSl)}</strong> (${newSlDistPct.toFixed(1)}% risk) · New Open Risk: <strong class="text-loss">${formatCurrency(Math.abs(protectedRs))}</strong>`;
         }
     }
 
@@ -8374,6 +8528,7 @@
             showToast(`🛡️ ${trade.ticker} SL shifted: ₹${formatNumber(oldSl)} → ₹${formatNumber(newSl)}`, 'success');
             renderSummaryBar();
             renderOpenTrades();
+            renderClosedTrades();
             renderActivityFeed();
         });
     }
@@ -9007,19 +9162,21 @@
             `;
         }
 
+        const isDossierRiskFree = trade.status === 'OPEN' && isTradeSlAtCostOrBetter(trade, m);
+
         content.innerHTML = `
             <div class="dossier-grid">
                 <div class="dossier-card">
                     <h4 class="card-title">Trade Parameters & Execution</h4>
                     <div class="preview-grid">
-                        <div class="preview-item"><span class="preview-label">Ticker</span><span class="preview-value">${escapeHtml(trade.ticker)} <a href="https://www.google.com/finance/quote/${encodeURIComponent(trade.ticker)}:NSE" target="_blank" rel="noopener noreferrer" class="btn-gf-link" style="display:inline-flex; vertical-align:middle; margin-left:6px; font-size:0.75rem; padding:2px 6px;" title="Open in Google Finance">📈 Google Finance</a></span></div>
+                        <div class="preview-item"><span class="preview-label">Ticker</span><span class="preview-value">${escapeHtml(trade.ticker)} ${isDossierRiskFree ? '<span class="risk-free-badge" style="margin-left:4px;">🛡️ RISK-FREE</span>' : ''} <a href="https://www.google.com/finance/quote/${encodeURIComponent(trade.ticker)}:NSE" target="_blank" rel="noopener noreferrer" class="btn-gf-link" style="display:inline-flex; vertical-align:middle; margin-left:6px; font-size:0.75rem; padding:2px 6px;" title="Open in Google Finance">📈 Google Finance</a></span></div>
                         <div class="preview-item"><span class="preview-label">Direction</span><span class="preview-value">${trade.direction || 'LONG'}</span></div>
                         <div class="preview-item"><span class="preview-label">Setup Strategy</span><span class="preview-value" style="font-size:0.92rem;">${escapeHtml(trade.setup || '—')}</span></div>
                         <div class="preview-item"><span class="preview-label">Market Regime</span><span class="preview-value" style="font-size:0.92rem;">${escapeHtml(trade.marketRegime || '—')}</span></div>
                         <div class="preview-item"><span class="preview-label">Initial Entry Date</span><span class="preview-value">${trade.entryDate}</span></div>
                         <div class="preview-item"><span class="preview-label">Weighted Avg Price</span><span class="preview-value mono text-win">${formatNumber(m.weightedAvgPrice)}</span></div>
                         <div class="preview-item"><span class="preview-label">Initial SL</span><span class="preview-value">${formatNumber(trade.initialStoploss || trade.stoploss)}</span></div>
-                        <div class="preview-item"><span class="preview-label">Current SL</span><span class="preview-value">${formatNumber(trade.stoploss)} (${m.slPct.toFixed(1)}%)</span></div>
+                        <div class="preview-item"><span class="preview-label">New / Active SL</span><span class="preview-value ${isDossierRiskFree ? 'text-win' : ''}">${formatNumber(trade.stoploss)} (${m.slPct.toFixed(1)}%) ${isDossierRiskFree ? '<span class="risk-free-badge" style="margin-left:4px;">🛡️ RISK-FREE</span>' : ''}</span></div>
                         <div class="preview-item"><span class="preview-label">Total Cost Basis</span><span class="preview-value">${formatCurrency(m.totalBuyCost)}</span></div>
                         <div class="preview-item"><span class="preview-label">1R Initial Risk</span><span class="preview-value">${formatCurrency(m.initialRiskAmount)}</span></div>
                         <div class="preview-item"><span class="preview-label">Holding Days</span><span class="preview-value">${m.daysHeld} days</span></div>
@@ -9039,6 +9196,7 @@
                     ` : `
                         <div class="preview-grid mt-md" style="border-top:1px solid var(--border-card); padding-top:14px;">
                             <div class="preview-item"><span class="preview-label">CMP</span><span class="preview-value">${formatNumber(trade.cmp)}</span></div>
+                            <div class="preview-item"><span class="preview-label">Open Risk</span><span class="preview-value ${isDossierRiskFree ? 'text-win' : 'text-loss'}">${isDossierRiskFree ? '₹0 (🛡️ Risk-Free)' : formatCurrency(m.openRiskAmount)}</span></div>
                             <div class="preview-item"><span class="preview-label">Running P&L</span><span class="preview-value ${m.totalRunningProfit >= 0 ? 'text-win' : 'text-loss'}">${formatCurrency(m.totalRunningProfit)}</span></div>
                             <div class="preview-item"><span class="preview-label">Booked Partial Profit</span><span class="preview-value ${m.partialProfit >= 0 ? 'text-win' : 'text-loss'}">${m.totalTrimmedQty > 0 ? formatCurrency(m.partialProfit) : '—'}</span></div>
                             <div class="preview-item"><span class="preview-label">Current R</span><span class="preview-value ${m.currentR >= 0 ? 'text-win' : 'text-loss'}">${formatR(m.currentR)}</span></div>
@@ -10766,6 +10924,10 @@
             isTradeSlAtCostOrBetter,
             evaluateAutoCostTrailingSL,
             evaluateAllAutoCostTrailingSL,
+            renderOpenTrades,
+            renderClosedTrades,
+            openShiftSlModal,
+            openTradeDetailsModal,
             deleteTrade,
             loadUsersSystem,
             saveUsersList,
