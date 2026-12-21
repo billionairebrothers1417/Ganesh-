@@ -9395,7 +9395,7 @@
                     try {
                         const matrix = readSpreadsheetMatrixFromArrayBuffer(event.target.result, file.name);
                         const brokerParsed = parseBrokerMatrixToExecutions(matrix);
-                        if (brokerParsed && ((brokerParsed.executions && brokerParsed.executions.length > 0) || (brokerParsed.pnlRows && brokerParsed.pnlRows.length > 0))) {
+                        if (brokerParsed && ((brokerParsed.executions && brokerParsed.executions.length > 0) || (brokerParsed.pnlRows && brokerParsed.pnlRows.length > 0) || (brokerParsed.flatRows && brokerParsed.flatRows.length > 0))) {
                             openBrokerImportModal(brokerParsed);
                             importInput.value = '';
                             return;
@@ -9409,29 +9409,36 @@
 
                         if (json && json.length) {
                             let added = 0;
+                            const cleanNum = (v) => parseFloat(String(v ?? '').replace(/[₹,\s]/g, ''));
                             json.forEach(row => {
-                                const ticker = row['Stock'] || row['Ticker'] || row['Stock Name'];
-                                const buyPrice = parseFloat(row['Buy Price'] || row['Avg Buy Price'] || row['Price'] || row['Entry']);
-                                const qty = parseInt(row['Qty'] || row['Quantity'] || row['Shares'] || row['Total Quantity'], 10);
-                                if (ticker && !isNaN(buyPrice) && !isNaN(qty)) {
-                                    const sl = parseFloat(row['Stoploss'] || row['SL']) || Number((buyPrice * 0.95).toFixed(2));
+                                const ticker = row['Stock'] || row['Ticker'] || row['Symbol'] || row['Stock Name'] || row['Scrip'];
+                                const buyPrice = cleanNum(row['Buy Price'] || row['Avg Buy Price'] || row['Avg Price'] || row['ATP'] || row['Price'] || row['Entry']);
+                                const qty = parseInt(String(row['Qty'] || row['Quantity'] || row['Shares'] || row['Total Quantity'] || '').replace(/[,\s]/g, ''), 10);
+                                if (ticker && !isNaN(buyPrice) && !isNaN(qty) && qty > 0) {
+                                    const cmpVal = cleanNum(row['CMP'] || row['LTP'] || row['Current Price'] || row['Live Price']);
+                                    const slVal = cleanNum(row['Stoploss'] || row['SL'] || row['Stop Loss']);
+                                    const sellVal = cleanNum(row['Sell Price'] || row['Exit Price']);
+                                    const sl = !isNaN(slVal) && slVal > 0 ? slVal : Number((buyPrice * 0.95).toFixed(2));
+                                    const isClosed = (row['Status'] === 'CLOSED') || (!isNaN(sellVal) && sellVal > 0);
                                     state.trades.unshift({
                                         id: 'tr_imp_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-                                        ticker: String(ticker).toUpperCase(),
+                                        ticker: String(ticker).toUpperCase().trim(),
                                         direction: row['Direction'] || 'LONG',
-                                        entryDate: parseBrokerDate(row['Buy Date'] || row['Date']) || new Date().toISOString().split('T')[0],
+                                        exchange: (row['Exchange'] || 'NSE').toUpperCase(),
+                                        entryDate: parseBrokerDate(row['Buy Date'] || row['Date'] || row['Entry Date']) || new Date().toISOString().split('T')[0],
                                         entryPrice: buyPrice,
                                         qty: qty,
-                                        currentQty: qty,
+                                        currentQty: isClosed ? 0 : qty,
                                         stoploss: sl,
                                         initialStoploss: sl,
-                                        setup: row['Setup'] || row['Reason'] || 'Imported Trade',
-                                        status: row['Status'] === 'CLOSED' || row['Sell Price'] ? 'CLOSED' : 'OPEN',
-                                        exitDate: parseBrokerDate(row['Sell Date']) || '',
-                                        exitPrice: parseFloat(row['Sell Price']) || null,
-                                        cmp: buyPrice,
+                                        setup: row['Setup'] || row['Strategy'] || row['Reason'] || 'Swing Holding',
+                                        status: isClosed ? 'CLOSED' : 'OPEN',
+                                        exitDate: isClosed ? (parseBrokerDate(row['Sell Date'] || row['Exit Date']) || new Date().toISOString().split('T')[0]) : '',
+                                        exitPrice: isClosed ? sellVal : null,
+                                        cmp: (!isNaN(cmpVal) && cmpVal > 0) ? cmpVal : buyPrice,
                                         scaleInEntries: [],
                                         partialExits: [],
+                                        slHistory: [],
                                         mistakes: row['Mistakes'] ? [row['Mistakes']] : ['None']
                                     });
                                     added++;
@@ -9783,7 +9790,76 @@
             if (!meta.reportedTradeCharges) {
                 meta.reportedTradeCharges = Number(pnlRows.reduce((s, r) => s + r.charges, 0).toFixed(2));
             }
-            return { mode: 'pnl_summary', meta, executions: [], pnlRows };
+            return { mode: 'pnl_summary', meta, executions: [], pnlRows, flatRows: [] };
+        }
+
+        // 3. Simple Flat Excel / CSV Format (e.g. Stock, Qty, Buy Price, CMP, SL, Buy Date, Sell Price, Setup)
+        const cleanNumVal = (v) => {
+            if (typeof v === 'number') return v;
+            const s = String(v ?? '').replace(/[₹,\s]/g, '').trim();
+            return s === '' ? NaN : parseFloat(s);
+        };
+        for (let i = 0; i < Math.min(matrix.length, 15); i++) {
+            const lowerRow = (matrix[i] || []).map(c => String(c ?? '').trim().toLowerCase());
+            const fTicker = lowerRow.findIndex(c => ['stock', 'symbol', 'ticker', 'scrip', 'scrip symbol', 'stock name'].includes(c));
+            const fQty = lowerRow.findIndex(c => ['qty', 'shares', 'quantity', 'total quantity'].includes(c));
+            const fBuy = lowerRow.findIndex(c => ['buy price', 'atp', 'avg price', 'avg buy price', 'entry', 'entry price', 'price'].includes(c));
+
+            if (fTicker !== -1 && fQty !== -1 && fBuy !== -1) {
+                const fCmp = lowerRow.findIndex(c => ['cmp', 'ltp', 'current price', 'market price', 'live price'].includes(c));
+                const fSl = lowerRow.findIndex(c => ['sl', 'stoploss', 'stop loss', 'initial sl'].includes(c));
+                const fBuyDate = lowerRow.findIndex(c => ['buy date', 'date', 'entry date'].includes(c));
+                const fSell = lowerRow.findIndex(c => ['sell price', 'exit price'].includes(c));
+                const fSellDate = lowerRow.findIndex(c => ['sell date', 'exit date'].includes(c));
+                const fSetup = lowerRow.findIndex(c => ['setup', 'strategy', 'reason', 'tag'].includes(c));
+                const fDir = lowerRow.findIndex(c => ['direction', 'type', 'side'].includes(c));
+                const fExch = lowerRow.findIndex(c => ['exchange', 'exch'].includes(c));
+                const fNotes = lowerRow.findIndex(c => ['notes', 'remarks'].includes(c));
+
+                const flatRows = [];
+                for (let r = i + 1; r < matrix.length; r++) {
+                    const row = matrix[r] || [];
+                    const rawSym = String(row[fTicker] ?? '').trim();
+                    const qty = Math.abs(parseInt(String(row[fQty] ?? '').replace(/[,\s]/g, ''), 10));
+                    const buyPrice = cleanNumVal(row[fBuy]);
+                    if (!rawSym || isNaN(qty) || qty <= 0 || isNaN(buyPrice) || buyPrice <= 0) continue;
+
+                    const cmpRaw = fCmp >= 0 ? cleanNumVal(row[fCmp]) : NaN;
+                    const slRaw = fSl >= 0 ? cleanNumVal(row[fSl]) : NaN;
+                    const sellRaw = fSell >= 0 ? cleanNumVal(row[fSell]) : NaN;
+
+                    flatRows.push({
+                        ticker: cleanBrokerTicker(rawSym),
+                        qty,
+                        entryPrice: buyPrice,
+                        cmp: (!isNaN(cmpRaw) && cmpRaw > 0) ? cmpRaw : buyPrice,
+                        sl: (!isNaN(slRaw) && slRaw > 0) ? slRaw : 0,
+                        buyDate: (fBuyDate >= 0 ? parseBrokerDate(row[fBuyDate]) : '') || new Date().toISOString().split('T')[0],
+                        sellPrice: (!isNaN(sellRaw) && sellRaw > 0) ? sellRaw : null,
+                        sellDate: fSellDate >= 0 ? parseBrokerDate(row[fSellDate]) : '',
+                        setup: (fSetup >= 0 ? String(row[fSetup] ?? '').trim() : '') || 'Swing Holding',
+                        direction: (fDir >= 0 ? String(row[fDir] ?? '').trim().toUpperCase() : '') === 'SHORT' ? 'SHORT' : 'LONG',
+                        exchange: (fExch >= 0 ? String(row[fExch] ?? '').trim().toUpperCase() : '') || 'NSE',
+                        notes: fNotes >= 0 ? String(row[fNotes] ?? '').trim() : ''
+                    });
+                }
+
+                if (flatRows.length > 0) {
+                    return {
+                        mode: 'simple_flat',
+                        meta: {
+                            clientCode: 'Simple Excel / Gemini',
+                            startDate: flatRows[0].buyDate,
+                            endDate: flatRows[flatRows.length - 1].buyDate,
+                            reportedTradeCharges: 0,
+                            reportedNonTradeCharges: 0
+                        },
+                        executions: [],
+                        pnlRows: [],
+                        flatRows
+                    };
+                }
+            }
         }
 
         return null;
@@ -9794,6 +9870,72 @@
         const includeSegments = options.includeSegments || { delivery: true, intraday: true, futures: true };
         const includeCharges = options.includeCharges !== false;
         const skipPrePeriod = options.skipPrePeriod !== false;
+
+        // Simple Flat Holdings / Trades Mode (from Screenshot + Gemini / Template Excel)
+        if (parsed && parsed.mode === 'simple_flat' && Array.isArray(parsed.flatRows)) {
+            const allTrades = parsed.flatRows.map((row, idx) => {
+                const isClosed = row.sellPrice !== null && row.sellPrice > 0;
+                let sl = row.sl;
+                if (!sl || sl <= 0) {
+                    if (defaultSlPct > 0) {
+                        const factor = row.direction === 'SHORT' ? (1 + defaultSlPct / 100) : (1 - defaultSlPct / 100);
+                        sl = Number((row.entryPrice * factor).toFixed(2));
+                    } else {
+                        sl = 0;
+                    }
+                }
+                const sig = `FLAT_${row.ticker}_${row.buyDate}_${row.qty}_${row.entryPrice.toFixed(2)}`;
+                return {
+                    id: 'tr_flat_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substr(2, 4),
+                    ticker: row.ticker,
+                    direction: row.direction,
+                    exchange: row.exchange || 'NSE',
+                    timeframe: 'Daily',
+                    segment: 'CAPITAL',
+                    orderType: 'Delivery',
+                    bucket: 'delivery',
+                    entryDate: row.buyDate,
+                    entryPrice: Number(row.entryPrice.toFixed(2)),
+                    qty: row.qty,
+                    currentQty: isClosed ? 0 : row.qty,
+                    stoploss: sl,
+                    initialStoploss: sl,
+                    setup: row.setup || 'Swing Holding',
+                    marketRegime: 'Confirmed Uptrend',
+                    status: isClosed ? 'CLOSED' : 'OPEN',
+                    exitDate: isClosed ? (row.sellDate || row.buyDate) : '',
+                    exitPrice: isClosed ? Number(row.sellPrice.toFixed(2)) : null,
+                    exitReason: isClosed ? 'Target achieved' : '',
+                    cmp: Number((row.cmp || row.entryPrice).toFixed(2)),
+                    scaleInEntries: [],
+                    partialExits: [],
+                    slHistory: [],
+                    charges: 0,
+                    excludeCharges: true,
+                    mistakes: ['None'],
+                    brokerOrderIds: [sig],
+                    entryNotes: row.notes || 'Imported via Simple Excel / Gemini'
+                };
+            });
+
+            const openCnt = allTrades.filter(t => t.status === 'OPEN').length;
+            const closedCnt = allTrades.filter(t => t.status === 'CLOSED').length;
+            return {
+                trades: includeSegments.delivery ? allTrades : [],
+                prePeriodExits: [],
+                counts: {
+                    rawExecs: parsed.flatRows.length,
+                    zeroQtyCount: 0,
+                    consolidatedLegs: parsed.flatRows.length,
+                    deliveryClosed: closedCnt,
+                    deliveryOpen: openCnt,
+                    intradayTotal: 0,
+                    futuresTotal: 0,
+                    prePeriodCount: 0
+                },
+                meta: parsed.meta || {}
+            };
+        }
 
         // Direct P&L Summary Report Mode (Delivery PnL + Intraday PnL + Derivative P&L)
         if (parsed && parsed.mode === 'pnl_summary' && Array.isArray(parsed.pnlRows)) {
@@ -10358,8 +10500,8 @@
                 try {
                     const matrix = readSpreadsheetMatrixFromArrayBuffer(ev.target.result, file.name);
                     const parsed = parseBrokerMatrixToExecutions(matrix);
-                    if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0))) {
-                        showToast('Could not detect Angel One TradeBook or P&L Report columns.', 'error');
+                    if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0) && (!parsed.flatRows || parsed.flatRows.length === 0))) {
+                        showToast('Could not detect TradeBook, P&L Report, or Simple Holdings columns (Stock, Qty, Buy Price).', 'error');
                         return;
                     }
                     activeBrokerParsedData = parsed;
@@ -10373,16 +10515,49 @@
             fileInput.value = '';
         });
 
+        document.getElementById('btn-download-simple-template')?.addEventListener('click', () => {
+            if (typeof XLSX === 'undefined') {
+                showToast('SheetJS library not loaded.', 'error');
+                return;
+            }
+            const today = new Date().toISOString().split('T')[0];
+            const templateData = [
+                { 'Stock': 'ASTRAMICRO', 'Qty': 55, 'Buy Price': 1798.86, 'CMP': 1827.10, 'SL': '', 'Buy Date': today, 'Sell Price': '', 'Setup': 'Swing Holding' },
+                { 'Stock': 'BBOX', 'Qty': 60, 'Buy Price': 900.30, 'CMP': 1122.60, 'SL': '', 'Buy Date': today, 'Sell Price': '', 'Setup': 'Swing Holding' }
+            ];
+            const ws = XLSX.utils.json_to_sheet(templateData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Holdings_Trades');
+            XLSX.writeFile(wb, 'Simple_Journal_Template.xlsx');
+            showToast('📄 Simple_Journal_Template.xlsx downloaded!', 'success');
+        });
+
+        document.getElementById('btn-copy-gemini-prompt')?.addEventListener('click', async () => {
+            const promptText = `Extract all stocks from this screenshot into a clean CSV with EXACT headers:\nStock,Qty,Buy Price,CMP,SL,Buy Date,Sell Price,Setup\nRules:\n- Stock = stock symbol (uppercase)\n- Qty = Shares quantity (number only)\n- Buy Price = ATP / Avg Buy Price (number only, no ₹ or commas)\n- CMP = LTP / Current Price (number only)\n- Leave SL, Buy Date, Sell Price blank if not shown\n- Put Swing Holding in Setup\nOutput ONLY the CSV code block.`;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(promptText);
+                    showToast('📋 Gemini Prompt copied! Paste it with your screenshot in Gemini.', 'success');
+                    return;
+                }
+            } catch (e) {}
+            if (pasteEl) {
+                pasteEl.value = promptText;
+                pasteEl.select();
+            }
+            showToast('Prompt shown in text box — copy and use in Gemini!', 'info');
+        });
+
         btnParsePaste?.addEventListener('click', () => {
             const txt = pasteEl?.value?.trim();
             if (!txt) {
-                showToast('Please paste your Broker TradeBook CSV first.', 'warning');
+                showToast('Please paste CSV text first.', 'warning');
                 return;
             }
             const matrix = parseCsvToMatrix(txt);
             const parsed = parseBrokerMatrixToExecutions(matrix);
-            if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0))) {
-                showToast('Could not find TradeBook or P&L Report header in pasted CSV.', 'error');
+            if (!parsed || ((!parsed.executions || parsed.executions.length === 0) && (!parsed.pnlRows || parsed.pnlRows.length === 0) && (!parsed.flatRows || parsed.flatRows.length === 0))) {
+                showToast('Could not detect TradeBook, P&L Report, or Simple columns (Stock, Qty, Buy Price).', 'error');
                 return;
             }
             activeBrokerParsedData = parsed;

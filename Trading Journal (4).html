@@ -2519,15 +2519,19 @@
             <div class="broker-upload-box" id="broker-upload-panel">
                 <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
                     <div>
-                        <strong style="font-size:0.95rem;">Select your Broker TradeBook (.xlsx or .csv) OR paste raw CSV below</strong>
-                        <p class="form-hint" style="margin:2px 0 0;">Automatically handles header summary rows, Excel dates, split Trade IDs, 0-qty brokerage rows, FIFO Buy/Sell matching, multiple Scale-Ins, and Partial Exits.</p>
+                        <strong style="font-size:0.95rem;">Select Excel/CSV (.xlsx / .csv) OR paste CSV from Broker / Gemini</strong>
+                        <p class="form-hint" style="margin:2px 0 0;">Supports Angel One TradeBook, Angel One P&amp;L Summary, AND Simple Holdings Excel (<code>Stock, Qty, Buy Price, CMP, SL</code>).</p>
                     </div>
-                    <label class="btn btn-primary btn-sm" for="broker-file-input" style="cursor:pointer;">
-                        📂 Choose .xlsx / .csv File
-                    </label>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-download-simple-template" title="Download ready-to-fill Excel format">📄 Template (.xlsx)</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-gemini-prompt" title="Copy prompt to use with Screenshot in Gemini">📋 Gemini Prompt</button>
+                        <label class="btn btn-primary btn-sm" for="broker-file-input" style="cursor:pointer;">
+                            📂 Choose .xlsx / .csv File
+                        </label>
+                    </div>
                     <input type="file" id="broker-file-input" accept=".xlsx,.xls,.csv" class="sr-only">
                 </div>
-                <textarea id="broker-csv-paste" class="form-input mono" rows="3" placeholder="Or paste Angel One TradeBook CSV text here directly..." style="font-size:0.76rem;"></textarea>
+                <textarea id="broker-csv-paste" class="form-input mono" rows="3" placeholder="Or paste CSV text from Angel One / Gemini here (Stock,Qty,Buy Price,CMP,SL)..." style="font-size:0.76rem;"></textarea>
                 <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
                     <button type="button" class="btn btn-secondary btn-sm" id="btn-parse-pasted-csv">🔍 Parse Pasted CSV</button>
                 </div>
