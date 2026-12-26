@@ -1185,11 +1185,13 @@
         });
 
         btnRefreshTraders?.addEventListener('click', async () => {
-            await refreshAdminStatsFromCloud();
+            const ok = await refreshAdminStatsFromCloud();
             const term = adminSearchInput ? adminSearchInput.value : '';
             renderAdminTradersList(term);
             renderAdminPortal();
-            showToast('Refreshed traders directory from Cloud & Local.', 'info');
+            if (ok) {
+                showToast('Refreshed traders directory from Cloud & Local.', 'info');
+            }
         });
 
         btnCreateUser?.addEventListener('click', () => {
@@ -1915,8 +1917,11 @@
     function mergeRemoteUsersRegistry(regData) {
         if (!regData || typeof regData !== 'object') return false;
         let changed = false;
+        const remoteIds = new Set();
+
         Object.values(regData).forEach(ru => {
             if (!ru || !ru.id) return;
+            remoteIds.add(ru.id);
             const idx = usersList.findIndex(u => u.id === ru.id);
             if (idx === -1) {
                 usersList.push({
@@ -1932,6 +1937,18 @@
             } else {
                 const cur = usersList[idx];
                 if (cur.id !== MASTER_ADMIN_ID) {
+                    if (ru.name && cur.id !== 'usr_ganesh' && cur.name !== ru.name) {
+                        cur.name = ru.name;
+                        changed = true;
+                    }
+                    if (ru.role && cur.role !== ru.role) {
+                        cur.role = ru.role;
+                        changed = true;
+                    }
+                    if (ru.color && cur.color !== ru.color) {
+                        cur.color = ru.color;
+                        changed = true;
+                    }
                     if (cur.entryAccess !== (ru.entryAccess !== false)) {
                         cur.entryAccess = ru.entryAccess !== false;
                         changed = true;
@@ -1943,12 +1960,29 @@
                 }
             }
         });
+
+        // If the currently signed-in user exists locally (e.g. created while rules were 401)
+        // and isn't in cloud registry yet, auto-upload that account safely.
+        if (currentUser && currentUser.id && !remoteIds.has(currentUser.id)) {
+            pushSingleUserToRegistryCloud(currentUser);
+        }
+
         if (changed) {
             saveUsersList(false);
             if (currentUser) {
                 const refreshed = usersList.find(u => u.id === currentUser.id);
-                if (refreshed) currentUser = refreshed;
+                if (refreshed) {
+                    currentUser = refreshed;
+                    updateUserProfileHeader();
+                }
                 renderEntryAccessBanner();
+            }
+            if (typeof renderJournalsView === 'function') {
+                renderJournalsView();
+            }
+            const authModal = document.getElementById('auth-modal');
+            if (authModal && !authModal.classList.contains('hidden') && typeof renderUserAccountsList === 'function') {
+                renderUserAccountsList();
             }
             if (isAdmin(originalAdminUser || currentUser)) {
                 renderAdminPortal();
@@ -1993,17 +2027,21 @@
     }
 
     async function refreshAdminStatsFromCloud() {
-        if (!isAdmin(originalAdminUser || currentUser)) return;
+        if (!isAdmin(originalAdminUser || currentUser)) return false;
         loadCloudConfig();
-        if (!cloudConfig.syncUrl) return;
+        if (!cloudConfig.syncUrl) return false;
         const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
-        if (!endpoint.isFirebase) return;
+        if (!endpoint.isFirebase) return false;
         try {
-            await pullUsersRegistryFromCloud();
+            const regOk = await pullUsersRegistryFromCloud();
+            if (!regOk && (lastRegistrySyncError === 401 || lastRegistrySyncError === 403)) {
+                showToast(`⚠️ Firebase Rules blocked /users_registry (HTTP ${lastRegistrySyncError}). Publish updated rules in Firebase Console.`, 'warning');
+            }
             const res = await fetch(`${endpoint.firebaseUrl}/users.json`);
             if (res.ok) {
                 const allUsersData = await res.json();
                 if (allUsersData && typeof allUsersData === 'object') {
+                    let recoveredAny = false;
                     Object.keys(allUsersData).forEach(uid => {
                         const jd = allUsersData[uid]?.journal_data;
                         if (jd) {
@@ -2011,14 +2049,39 @@
                                 trades: Array.isArray(jd.trades) ? jd.trades : [],
                                 capitalLedger: Array.isArray(jd.capitalLedger) ? jd.capitalLedger : []
                             };
+                            // Recover any account that has journal data in /users/<uid> but is missing from users_registry
+                            if (!usersList.some(u => u.id === uid)) {
+                                const recoveredUser = {
+                                    id: uid,
+                                    name: uid === 'usr_ganesh' ? 'Ganesh' : uid,
+                                    role: 'Pro Swing Trader',
+                                    color: '#3b82f6',
+                                    password: uid === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : DEFAULT_USER_PW,
+                                    entryAccess: true,
+                                    createdAt: Date.now()
+                                };
+                                usersList.push(recoveredUser);
+                                pushSingleUserToRegistryCloud(recoveredUser);
+                                recoveredAny = true;
+                            }
                         }
                     });
+                    if (recoveredAny) {
+                        saveUsersList(false);
+                        if (typeof renderJournalsView === 'function') renderJournalsView();
+                    }
                     renderAdminPortal(true);
                 }
+                return true;
+            } else if (res.status === 401 || res.status === 403) {
+                lastRegistrySyncError = res.status;
+                showToast(`⚠️ Firebase Rules blocked /users.json (HTTP ${res.status}). Publish updated rules to view all trader accounts.`, 'warning');
+                return false;
             }
         } catch (e) {
             console.warn('refreshAdminStatsFromCloud notice:', e);
         }
+        return false;
     }
 
     function initRealtimeCloudSync() {
