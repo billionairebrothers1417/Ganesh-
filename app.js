@@ -217,9 +217,8 @@
                 if (found) {
                     currentUser = found;
                 } else {
+                    // Keep AUTH_SESSION_KEY temporarily so init() can resolve cloud-registered accounts first
                     currentUser = null;
-                    localStorage.removeItem(AUTH_SESSION_KEY);
-                    sessionStorage.removeItem(AUTH_SESSION_KEY);
                 }
             } else {
                 currentUser = null;
@@ -772,7 +771,8 @@
         if (!target || target.id === MASTER_ADMIN_ID) return;
         if (confirm(`Are you sure you want to delete trader profile "${target.name}" (${target.id})? Local storage data will be cleared.`)) {
             usersList = usersList.filter(u => u.id !== userId);
-            saveUsersList();
+            saveUsersList(false);
+            deleteUserFromRegistryCloud(userId);
             try {
                 localStorage.removeItem(getUserStorageKey(userId));
             } catch (e) {}
@@ -965,7 +965,11 @@
 
             if (!matched) {
                 if (errEl) {
-                    errEl.textContent = 'User account not found. Please check your Trader ID / Mobile or register.';
+                    if (lastRegistrySyncError === 401 || lastRegistrySyncError === 403) {
+                        errEl.textContent = 'Account not found locally, and Cloud sync is blocked (HTTP ' + lastRegistrySyncError + ' Unauthorized). Update Firebase Realtime Database Rules for /users_registry.';
+                    } else {
+                        errEl.textContent = 'User account not found. Please check your Trader ID / Mobile or register.';
+                    }
                     errEl.classList.remove('hidden');
                 }
                 return;
@@ -1029,17 +1033,18 @@
         });
 
         // Registration Submission
-        regForm?.addEventListener('submit', (e) => {
+        regForm?.addEventListener('submit', async (e) => {
             e.preventDefault();
             const name = (document.getElementById('auth-reg-name')?.value || '').trim();
-            const idVal = (document.getElementById('auth-reg-id')?.value || '').trim();
+            const rawIdVal = (document.getElementById('auth-reg-id')?.value || '').trim();
+            const idVal = rawIdVal.replace(/^\+?91[\s-]*/, '');
             const role = (document.getElementById('auth-reg-role')?.value || '').trim() || 'Pro Swing Trader';
             const pwd = (document.getElementById('auth-reg-pwd')?.value || '').trim();
             const pwdConfirm = (document.getElementById('auth-reg-pwd-confirm')?.value || '').trim();
             const color = document.getElementById('auth-reg-color')?.value || '#3b82f6';
             const errEl = document.getElementById('auth-reg-error');
 
-            if (!name || !idVal || !pwd) {
+            if (!name || !rawIdVal || !pwd) {
                 if (errEl) {
                     errEl.textContent = 'Please fill in all required fields.';
                     errEl.classList.remove('hidden');
@@ -1055,8 +1060,20 @@
                 return;
             }
 
+            // Pull latest cloud users first to avoid duplicate IDs across devices
+            if (typeof pullUsersRegistryFromCloud === 'function') {
+                await pullUsersRegistryFromCloud();
+            }
+
             // Check if ID is already taken
             const cleanId = idVal.replace(/[^a-zA-Z0-9_]/g, '');
+            if (!cleanId) {
+                if (errEl) {
+                    errEl.textContent = 'Please enter a valid Login ID / Mobile Number (letters, numbers, or underscore).';
+                    errEl.classList.remove('hidden');
+                }
+                return;
+            }
             const existing = usersList.find(u => u.id.toLowerCase() === cleanId.toLowerCase());
             if (existing) {
                 if (errEl) {
@@ -1077,16 +1094,17 @@
             };
 
             usersList.push(newUser);
-            saveUsersList();
+            saveUsersList(false);
+            const cloudSaved = await pushSingleUserToRegistryCloud(newUser);
 
             // Clear inputs
             regForm.reset();
             if (errEl) errEl.classList.add('hidden');
 
-            // Log in newly registered user in current session (respect session isolation)
+            // Persist newly registered user on this device so login stays active across reloads
             localStorage.setItem(LOGGED_OUT_KEY, 'false');
             sessionStorage.setItem(AUTH_SESSION_KEY, newUser.id);
-            localStorage.removeItem(AUTH_SESSION_KEY);
+            localStorage.setItem(AUTH_SESSION_KEY, newUser.id);
             currentUser = newUser;
             localStorage.setItem(CURRENT_USER_KEY, currentUser.id);
 
@@ -1099,7 +1117,14 @@
             renderAll();
             switchTab('charts');
 
-            showToast(`Registration complete! Welcome, ${newUser.name}.`, 'success');
+            if (cloudSaved) {
+                showToast(`Registration complete! Welcome, ${newUser.name}.`, 'success');
+            } else {
+                const reason = (lastRegistrySyncError === 401 || lastRegistrySyncError === 403)
+                    ? 'Firebase Rules blocked /users_registry (HTTP ' + lastRegistrySyncError + ').'
+                    : 'Could not reach Cloud registry.';
+                showToast(`Account created locally, but Cloud sync failed: ${reason} Other devices won't see it yet.`, 'warning');
+            }
         });
     }
 
@@ -1196,7 +1221,8 @@
             };
 
             usersList.push(newUser);
-            saveUsersList();
+            saveUsersList(false);
+            pushSingleUserToRegistryCloud(newUser);
 
             if (nameInput) nameInput.value = '';
             if (roleInput) roleInput.value = '';
@@ -1418,6 +1444,7 @@
     let hasPendingCloudPush = false;
     let pendingSyncTargetUid = null;
     let adminRemoteCache = {}; // uid -> { trades, capitalLedger } fetched live from Firebase for Admin Portal
+    let lastRegistrySyncError = null; // Stores HTTP status / error code (e.g. 401) from last users_registry request
 
     let cloudConfig = {
         syncUrl: 'https://ganesh-journal-default-rtdb.firebaseio.com/',
@@ -1761,24 +1788,91 @@
         }
     }
 
+    function buildRegistryEntry(u) {
+        return {
+            id: u.id,
+            name: u.name,
+            role: u.role || 'Trader',
+            color: u.color || '#3b82f6',
+            password: u.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : (u.id === 'usr_ganesh' ? DEFAULT_USER_PW : (u.password || DEFAULT_USER_PW)),
+            entryAccess: u.entryAccess !== false,
+            createdAt: u.createdAt || Date.now()
+        };
+    }
+
+    function detectPermissionErrorCode(err) {
+        if (!err) return 'error';
+        const msg = String(err.code || err.message || err).toLowerCase();
+        if (msg.includes('permission_denied') || msg.includes('permission denied') || msg.includes('401') || msg.includes('unauthorized')) {
+            return 401;
+        }
+        if (msg.includes('403') || msg.includes('forbidden')) {
+            return 403;
+        }
+        return 'error';
+    }
+
+    async function pushSingleUserToRegistryCloud(user) {
+        try {
+            loadCloudConfig();
+            if (!user || !user.id || !cloudConfig.syncUrl) return false;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            if (!endpoint.isFirebase) return false;
+
+            const entry = buildRegistryEntry(user);
+            const res = await fetch(`${endpoint.firebaseUrl}/users_registry/${encodeURIComponent(user.id)}.json`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(entry)
+            });
+            if (!res.ok) {
+                lastRegistrySyncError = res.status;
+                console.warn('pushSingleUserToRegistryCloud failed:', res.status);
+                return false;
+            }
+            lastRegistrySyncError = null;
+            return true;
+        } catch (e) {
+            lastRegistrySyncError = detectPermissionErrorCode(e);
+            console.warn('pushSingleUserToRegistryCloud notice:', e);
+            return false;
+        }
+    }
+
+    async function deleteUserFromRegistryCloud(userId) {
+        try {
+            loadCloudConfig();
+            if (!userId || !cloudConfig.syncUrl) return false;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            if (!endpoint.isFirebase) return false;
+
+            const res = await fetch(`${endpoint.firebaseUrl}/users_registry/${encodeURIComponent(userId)}.json`, {
+                method: 'DELETE'
+            });
+            if (!res.ok) {
+                lastRegistrySyncError = res.status;
+                console.warn('deleteUserFromRegistryCloud failed:', res.status);
+                return false;
+            }
+            lastRegistrySyncError = null;
+            return true;
+        } catch (e) {
+            lastRegistrySyncError = detectPermissionErrorCode(e);
+            console.warn('deleteUserFromRegistryCloud notice:', e);
+            return false;
+        }
+    }
+
     async function pushUsersRegistryToCloud() {
         try {
             loadCloudConfig();
-            if (!cloudConfig.syncUrl) return;
+            if (!cloudConfig.syncUrl) return false;
             const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
-            if (!endpoint.isFirebase) return;
+            if (!endpoint.isFirebase) return false;
 
             const regMap = {};
             usersList.forEach(u => {
-                regMap[u.id] = {
-                    id: u.id,
-                    name: u.name,
-                    role: u.role || 'Trader',
-                    color: u.color || '#3b82f6',
-                    password: u.id === MASTER_ADMIN_ID ? MASTER_ADMIN_PW : (u.id === 'usr_ganesh' ? DEFAULT_USER_PW : (u.password || DEFAULT_USER_PW)),
-                    entryAccess: u.entryAccess !== false,
-                    createdAt: u.createdAt || Date.now()
-                };
+                regMap[u.id] = buildRegistryEntry(u);
             });
 
             const globalPayload = {
@@ -1786,24 +1880,35 @@
                 updatedAt: Date.now()
             };
 
-            const db = getFirebaseAppAndDb(endpoint.firebaseUrl);
-            if (db) {
-                await db.ref('users_registry').set(regMap);
-                await db.ref('global_settings').set(globalPayload);
-            } else {
-                await fetch(`${endpoint.firebaseUrl}/users_registry.json`, {
-                    method: 'PUT',
+            const [regRes, globRes] = await Promise.all([
+                fetch(`${endpoint.firebaseUrl}/users_registry.json`, {
+                    method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(regMap)
-                });
-                await fetch(`${endpoint.firebaseUrl}/global_settings.json`, {
+                }),
+                fetch(`${endpoint.firebaseUrl}/global_settings.json`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(globalPayload)
-                });
+                })
+            ]);
+
+            if (!regRes.ok) {
+                lastRegistrySyncError = regRes.status;
+                console.warn('pushUsersRegistryToCloud users_registry failed:', regRes.status);
+                return false;
             }
+            if (!globRes.ok) {
+                lastRegistrySyncError = globRes.status;
+                console.warn('pushUsersRegistryToCloud global_settings failed:', globRes.status);
+                return false;
+            }
+            lastRegistrySyncError = null;
+            return true;
         } catch (e) {
+            lastRegistrySyncError = detectPermissionErrorCode(e);
             console.warn('pushUsersRegistryToCloud notice:', e);
+            return false;
         }
     }
 
@@ -1864,9 +1969,14 @@
                 fetch(`${endpoint.firebaseUrl}/global_settings.json`)
             ]);
             if (regRes.ok) {
+                lastRegistrySyncError = null;
                 const regData = await regRes.json();
                 if (regData) mergeRemoteUsersRegistry(regData);
-                else pushUsersRegistryToCloud();
+                else await pushUsersRegistryToCloud();
+            } else {
+                lastRegistrySyncError = regRes.status;
+                console.warn('pullUsersRegistryFromCloud failed:', regRes.status);
+                return false;
             }
             if (globRes.ok) {
                 const gData = await globRes.json();
@@ -1877,6 +1987,7 @@
             }
             return true;
         } catch (e) {
+            lastRegistrySyncError = detectPermissionErrorCode(e);
             return false;
         }
     }
@@ -1950,9 +2061,13 @@
 
                     usersRegistryRef = db.ref('users_registry');
                     usersRegistryRef.on('value', (snap) => {
+                        lastRegistrySyncError = null;
                         const regVal = snap.val();
                         if (regVal) mergeRemoteUsersRegistry(regVal);
                         else pushUsersRegistryToCloud();
+                    }, (err) => {
+                        lastRegistrySyncError = detectPermissionErrorCode(err);
+                        console.warn('users_registry listener denied/error:', err);
                     });
 
                     globalSettingsRef = db.ref('global_settings');
@@ -1963,6 +2078,8 @@
                             renderEntryAccessBanner();
                             if (isAdmin(originalAdminUser || currentUser)) renderAdminPortal();
                         }
+                    }, (err) => {
+                        console.warn('global_settings listener denied/error:', err);
                     });
 
                     // Google Docs-style live value listener (normalizes empty arrays & includes diaryNotes)
@@ -11955,7 +12072,23 @@
         if (entryDateEl) entryDateEl.value = new Date().toISOString().split('T')[0];
 
         // Strict Authenticated Session Gate:
-        // If user is not authenticated with valid session, lock the app and show Login portal
+        // If user is not authenticated locally, first check Cloud Registry in case a saved session belongs to a cloud-created user
+        if (!currentUser) {
+            const pendingSessionId = sessionStorage.getItem(AUTH_SESSION_KEY) || localStorage.getItem(AUTH_SESSION_KEY);
+            const isExplicitlyLoggedOut = localStorage.getItem(LOGGED_OUT_KEY) === 'true';
+
+            if (pendingSessionId && !isExplicitlyLoggedOut) {
+                await pullUsersRegistryFromCloud();
+                const restored = usersList.find(u => u.id === pendingSessionId);
+                if (restored) {
+                    currentUser = restored;
+                } else if (lastRegistrySyncError === null) {
+                    localStorage.removeItem(AUTH_SESSION_KEY);
+                    sessionStorage.removeItem(AUTH_SESSION_KEY);
+                }
+            }
+        }
+
         if (!currentUser) {
             document.body.classList.add('user-unauthenticated');
             updateUserProfileHeader();
@@ -11964,6 +12097,7 @@
         } else {
             document.body.classList.remove('user-unauthenticated');
             hideAuthPortal();
+            updateUserProfileHeader();
             loadState();
             initRealtimeCloudSync();
             checkAdminPrivileges();
