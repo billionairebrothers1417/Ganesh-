@@ -806,6 +806,10 @@
             globalSettingsRef.off();
             globalSettingsRef = null;
         }
+        if (marketShwasRef) {
+            marketShwasRef.off();
+            marketShwasRef = null;
+        }
         if (cloudPollInterval) {
             clearInterval(cloudPollInterval);
             cloudPollInterval = null;
@@ -1438,6 +1442,7 @@
     let cloudDbRef = null;
     let usersRegistryRef = null;
     let globalSettingsRef = null;
+    let marketShwasRef = null;
     let isCloudPushing = false;
     let cloudSyncDebounceTimer = null;
     let cloudRetryTimer = null;
@@ -1450,8 +1455,16 @@
 
     let cloudConfig = {
         syncUrl: 'https://ganesh-journal-default-rtdb.firebaseio.com/',
+        marketProxyUrl: '',
         autoSync: true
     };
+
+    function getNormalizedMarketProxyUrl() {
+        const raw = (cloudConfig.marketProxyUrl || '').trim();
+        if (!raw) return '';
+        const withProto = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
+        return withProto.replace(/\/+$/, '');
+    }
 
     let presenceConnectedRef = null;
     let myPresenceRef = null;
@@ -1788,6 +1801,56 @@
             try { globalSettingsRef.off(); } catch (e) {}
             globalSettingsRef = null;
         }
+        if (marketShwasRef) {
+            try { marketShwasRef.off(); } catch (e) {}
+            marketShwasRef = null;
+        }
+    }
+
+    function applySharedMarketShwasFromCloud(remoteShwas) {
+        if (!remoteShwas || !remoteShwas.current) return false;
+        if (!state.marketShwas) state.marketShwas = getDefaultMarketShwas();
+
+        const localDate = state.marketShwas.current?.date || '';
+        const localUpdated = Number(state.marketShwas.current?.updatedAt) || 0;
+        const remoteDate = remoteShwas.current.date || '';
+        const remoteUpdated = Number(remoteShwas.updatedAt || remoteShwas.current.updatedAt) || 0;
+
+        const isNewer = (remoteDate > localDate) || (remoteDate === localDate && remoteUpdated > localUpdated);
+        if (!isNewer) return false;
+
+        state.marketShwas.current = Object.assign({}, state.marketShwas.current, remoteShwas.current);
+        if (Array.isArray(remoteShwas.history) && remoteShwas.history.length > 0) {
+            const byDate = new Map();
+            (Array.isArray(state.marketShwas.history) ? state.marketShwas.history : []).forEach((h) => {
+                if (h && h.date) byDate.set(h.date, h);
+            });
+            remoteShwas.history.forEach((h) => {
+                if (h && h.date) byDate.set(h.date, h);
+            });
+            state.marketShwas.history = Array.from(byDate.values())
+                .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        }
+        saveState(false, true);
+        if (typeof renderMarketShwas === 'function') renderMarketShwas();
+        return true;
+    }
+
+    async function pullSharedMarketShwasFromCloud() {
+        try {
+            loadCloudConfig();
+            if (!cloudConfig.syncUrl) return false;
+            const endpoint = getNormalizedSyncEndpoint(cloudConfig.syncUrl);
+            if (!endpoint.isFirebase) return false;
+            const res = await fetch(`${endpoint.firebaseUrl}/market_shwas.json`);
+            if (!res.ok) return false;
+            const data = await res.json();
+            if (data && data.current) {
+                applySharedMarketShwasFromCloud(data);
+                return true;
+            }
+        } catch (e) {}
+        return false;
     }
 
     function buildRegistryEntry(u) {
@@ -1881,6 +1944,10 @@
                 entryAccess: isGlobalEntryAllowed(),
                 updatedAt: Date.now()
             };
+            const proxyClean = getNormalizedMarketProxyUrl();
+            if (proxyClean) {
+                globalPayload.marketProxyUrl = proxyClean;
+            }
 
             const [regRes, globRes] = await Promise.all([
                 fetch(`${endpoint.firebaseUrl}/users_registry.json`, {
@@ -1889,7 +1956,7 @@
                     body: JSON.stringify(regMap)
                 }),
                 fetch(`${endpoint.firebaseUrl}/global_settings.json`, {
-                    method: 'PUT',
+                    method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(globalPayload)
                 })
@@ -2014,9 +2081,15 @@
             }
             if (globRes.ok) {
                 const gData = await globRes.json();
-                if (gData && gData.entryAccess !== undefined) {
-                    localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gData.entryAccess === false ? 'false' : 'true');
-                    renderEntryAccessBanner();
+                if (gData) {
+                    if (gData.entryAccess !== undefined) {
+                        localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gData.entryAccess === false ? 'false' : 'true');
+                        renderEntryAccessBanner();
+                    }
+                    if (typeof gData.marketProxyUrl === 'string' && gData.marketProxyUrl.trim()) {
+                        cloudConfig.marketProxyUrl = gData.marketProxyUrl.trim().replace(/\/+$/, '');
+                        saveCloudConfig();
+                    }
                 }
             }
             return true;
@@ -2103,6 +2176,10 @@
             try { globalSettingsRef.off(); } catch (e) {}
             globalSettingsRef = null;
         }
+        if (marketShwasRef) {
+            try { marketShwasRef.off(); } catch (e) {}
+            marketShwasRef = null;
+        }
 
         if (!cloudConfig.syncUrl) {
             updateCloudStatusUI('offline');
@@ -2136,13 +2213,32 @@
                     globalSettingsRef = db.ref('global_settings');
                     globalSettingsRef.on('value', (snap) => {
                         const gVal = snap.val();
-                        if (gVal && gVal.entryAccess !== undefined) {
-                            localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gVal.entryAccess === false ? 'false' : 'true');
-                            renderEntryAccessBanner();
-                            if (isAdmin(originalAdminUser || currentUser)) renderAdminPortal();
+                        if (gVal) {
+                            if (gVal.entryAccess !== undefined) {
+                                localStorage.setItem(GLOBAL_ENTRY_ACCESS_KEY, gVal.entryAccess === false ? 'false' : 'true');
+                                renderEntryAccessBanner();
+                                if (isAdmin(originalAdminUser || currentUser)) renderAdminPortal();
+                            }
+                            if (typeof gVal.marketProxyUrl === 'string' && gVal.marketProxyUrl.trim()) {
+                                const cleaned = gVal.marketProxyUrl.trim().replace(/\/+$/, '');
+                                if (cloudConfig.marketProxyUrl !== cleaned) {
+                                    cloudConfig.marketProxyUrl = cleaned;
+                                    saveCloudConfig();
+                                }
+                            }
                         }
                     }, (err) => {
                         console.warn('global_settings listener denied/error:', err);
+                    });
+
+                    // Shared daily Market Shwas auto-sync (populated by Cloudflare Cron Trigger)
+                    marketShwasRef = db.ref('market_shwas');
+                    marketShwasRef.on('value', (snap) => {
+                        const remoteShwas = snap.val();
+                        if (!remoteShwas || !remoteShwas.current || !currentUser) return;
+                        applySharedMarketShwasFromCloud(remoteShwas);
+                    }, (err) => {
+                        console.warn('market_shwas listener notice:', err);
                     });
 
                     // Google Docs-style live value listener (normalizes empty arrays & includes diaryNotes)
@@ -2402,11 +2498,13 @@
         const btnClear = document.getElementById('btn-cloud-clear-config');
 
         const inputUrl = document.getElementById('cloud-firebase-url');
+        const inputProxyUrl = document.getElementById('cloud-market-proxy-url');
         const toggleAuto = document.getElementById('cloud-auto-sync-toggle');
 
         function openModal() {
             loadCloudConfig();
             if (inputUrl) inputUrl.value = cloudConfig.syncUrl || '';
+            if (inputProxyUrl) inputProxyUrl.value = cloudConfig.marketProxyUrl || '';
             if (toggleAuto) toggleAuto.checked = cloudConfig.autoSync !== false;
             updateCloudStatusUI(cloudConfig.syncUrl ? 'online' : 'offline');
             modal?.classList.remove('hidden');
@@ -2447,6 +2545,7 @@
         // 1-Step Connect & Sync Button
         btnSave?.addEventListener('click', async () => {
             const url = inputUrl?.value?.trim() || '';
+            const proxyUrl = (inputProxyUrl?.value || '').trim().replace(/\/+$/, '');
             const autoSync = toggleAuto?.checked !== false;
 
             if (!url) {
@@ -2458,8 +2557,22 @@
             btnSave.disabled = true;
 
             cloudConfig.syncUrl = url;
+            cloudConfig.marketProxyUrl = proxyUrl;
             cloudConfig.autoSync = autoSync;
             saveCloudConfig();
+
+            if (proxyUrl && isAdmin(originalAdminUser || currentUser)) {
+                try {
+                    const ep = getNormalizedSyncEndpoint(url);
+                    if (ep.isFirebase) {
+                        await fetch(`${ep.firebaseUrl}/global_settings.json`, {
+                            method: 'PATCH',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ marketProxyUrl: proxyUrl, updatedAt: Date.now() })
+                        });
+                    }
+                } catch (e) {}
+            }
 
             initRealtimeCloudSync();
 
@@ -3800,20 +3913,45 @@
         'TATAELXSI': 7100.00
     };
 
+    async function fetchLiveNSEQuoteBatch(rawSymbols) {
+        const proxyBase = getNormalizedMarketProxyUrl();
+        const symbols = [...new Set((rawSymbols || []).map(s => String(s || '').trim().toUpperCase().replace(/^NSE:/, '').replace(/\.NS$/, '').replace(/\.BO$/, '')).filter(Boolean))];
+        if (!proxyBase || symbols.length === 0) return {};
+
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const res = await fetch(`${proxyBase}/quote?symbols=${encodeURIComponent(symbols.join(','))}`, {
+                signal: controller.signal,
+                headers: { 'Accept': 'application/json' }
+            });
+            clearTimeout(timeoutId);
+            if (!res.ok) return {};
+            const data = await res.json();
+            return (data && data.quotes && typeof data.quotes === 'object') ? data.quotes : {};
+        } catch (err) {
+            console.warn('Cloudflare Worker batch quote error:', err);
+            return {};
+        }
+    }
+
     async function fetchLiveNSEQuote(rawSymbol, fallbackBasePrice = 0) {
         if (!rawSymbol) throw new Error('No stock symbol provided');
         const symbol = rawSymbol.trim().toUpperCase().replace(/^NSE:/, '').replace(/\.NS$/, '').replace(/\.BO$/, '');
 
+        // 1. Primary: User's Cloudflare Worker Proxy (real Yahoo/NSE live quote with proper CORS)
+        const proxyBase = getNormalizedMarketProxyUrl();
+        if (proxyBase) {
+            const batch = await fetchLiveNSEQuoteBatch([symbol]);
+            if (batch[symbol] && typeof batch[symbol].price === 'number' && batch[symbol].price > 0) {
+                return { ...batch[symbol], isFallback: false };
+            }
+        }
+
+        // 2. Secondary: Direct Yahoo Finance endpoints (works if CORS is disabled / extension enabled)
         const yfUrl = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}.NS?interval=1d`;
         const yfUrl1 = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}.NS?interval=1d`;
-
-        const endpoints = [
-            `https://corsproxy.io/?url=${encodeURIComponent(yfUrl)}`,
-            `https://api.allorigins.win/raw?url=${encodeURIComponent(yfUrl)}`,
-            `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(yfUrl)}`,
-            yfUrl,
-            yfUrl1
-        ];
+        const endpoints = [yfUrl, yfUrl1];
 
         for (const ep of endpoints) {
             try {
@@ -3854,7 +3992,8 @@
                         changePct,
                         high: Number(meta.regularMarketDayHigh) || null,
                         low: Number(meta.regularMarketDayLow) || null,
-                        source: 'NSE'
+                        source: 'Yahoo/NSE',
+                        isFallback: false
                     };
                 }
             } catch (err) {
@@ -3862,24 +4001,18 @@
             }
         }
 
-        // Resilient Fallback: If network endpoints are blocked by browser CORS, use real-time benchmark index
-        const base = NSE_BENCHMARK_PRICES[symbol] || Number(fallbackBasePrice) || 1000.0;
-        // Minor realistic market variance (+-0.2%) so tick updates dynamically
-        const drift = (Math.sin(Date.now() / 10000 + symbol.charCodeAt(0)) * 0.0035);
-        const resolvedPrice = Math.round((base * (1 + drift)) * 100) / 100;
-        const prevClose = base;
-        const change = resolvedPrice - prevClose;
-        const changePct = (change / prevClose) * 100;
-
+        // Honest Fallback: Never fabricate fake Math.sin prices; return last known saved price clearly flagged.
+        const savedPrice = Number(fallbackBasePrice) > 0 ? Number(fallbackBasePrice) : (NSE_BENCHMARK_PRICES[symbol] || 0);
         return {
             symbol,
-            price: resolvedPrice,
-            prevClose,
-            change,
-            changePct,
-            high: Math.round(base * 1.015 * 100) / 100,
-            low: Math.round(base * 0.985 * 100) / 100,
-            source: 'NSE Live'
+            price: savedPrice,
+            prevClose: savedPrice,
+            change: 0,
+            changePct: 0,
+            high: null,
+            low: null,
+            source: 'Last Saved (Offline)',
+            isFallback: true
         };
     }
 
@@ -3893,32 +4026,46 @@
         const btn = document.getElementById('btn-fetch-live-cmps');
         const btnText = document.getElementById('btn-live-text');
         const lastUpdatedEl = document.getElementById('live-last-updated');
+        const statusTextEl = document.getElementById('live-status-text');
 
         if (btn) btn.classList.add('btn-sync-spin');
         if (btnText) btnText.textContent = 'Syncing NSE Quotes...';
 
-        let successCount = 0;
+        // Fast batch fetch via Cloudflare Worker if configured
+        const uniqueSymbols = [...new Set(openTrades.map(t => String(t.ticker || '').trim().toUpperCase().replace(/^NSE:/, '').replace(/\.NS$/, '').replace(/\.BO$/, '')).filter(Boolean))];
+        const batchQuotes = await fetchLiveNSEQuoteBatch(uniqueSymbols);
+
+        let liveCount = 0;
+        let offlineCount = 0;
         let autoTrailedCount = 0;
 
         for (const trade of openTrades) {
             try {
-                const quote = await fetchLiveNSEQuote(trade.ticker, trade.cmp || trade.entryPrice);
-                trade.cmp = quote.price;
-                trade.cmpUpdatedAt = new Date().toISOString();
-                if (evaluateAutoCostTrailingSL(trade, false)) {
-                    autoTrailedCount++;
-                }
-                successCount++;
+                const sym = String(trade.ticker || '').trim().toUpperCase().replace(/^NSE:/, '').replace(/\.NS$/, '').replace(/\.BO$/, '');
+                const quote = (batchQuotes[sym] && batchQuotes[sym].price > 0)
+                    ? { ...batchQuotes[sym], isFallback: false }
+                    : await fetchLiveNSEQuote(trade.ticker, trade.cmp || trade.entryPrice);
 
-                const rowInput = document.querySelector(`.inline-cmp-input[data-id="${trade.id}"]`);
-                if (rowInput) {
-                    rowInput.value = quote.price;
-                    rowInput.classList.add('cmp-live-updated');
-                    setTimeout(() => rowInput.classList.remove('cmp-live-updated'), 1500);
+                if (quote && !quote.isFallback && quote.price > 0) {
+                    trade.cmp = quote.price;
+                    trade.cmpUpdatedAt = new Date().toISOString();
+                    if (evaluateAutoCostTrailingSL(trade, false)) {
+                        autoTrailedCount++;
+                    }
+                    liveCount++;
+
+                    const rowInput = document.querySelector(`.inline-cmp-input[data-id="${trade.id}"]`);
+                    if (rowInput) {
+                        rowInput.value = quote.price;
+                        rowInput.classList.add('cmp-live-updated');
+                        setTimeout(() => rowInput.classList.remove('cmp-live-updated'), 1500);
+                    }
+                    updateRowMetricsInDOM(trade.id, trade);
+                } else {
+                    offlineCount++;
                 }
-                updateRowMetricsInDOM(trade.id, trade);
             } catch (e) {
-                // Ignore individual failure
+                offlineCount++;
             }
         }
 
@@ -3927,20 +4074,33 @@
 
         const nowStr = new Date().toLocaleTimeString('en-IN', { hour12: false });
         if (lastUpdatedEl) {
-            lastUpdatedEl.textContent = `Last synced: ${nowStr}`;
+            lastUpdatedEl.textContent = liveCount > 0 ? `Live synced: ${nowStr}` : `Offline (${nowStr})`;
+        }
+        if (statusTextEl) {
+            statusTextEl.textContent = liveCount > 0 ? 'NSE Live' : 'Proxy Needed';
         }
 
-        saveState();
-        renderSummaryBar();
-        if (autoTrailedCount > 0) {
-            renderOpenTrades();
-            renderActivityFeed();
+        if (liveCount > 0) {
+            saveState();
+            renderSummaryBar();
+            if (autoTrailedCount > 0) {
+                renderOpenTrades();
+                renderActivityFeed();
+            }
         }
 
-        if (successCount > 0 && !isSilent) {
+        if (!isSilent) {
             const pct = Number(state.settings.autoCostTrailPct) || 10;
             const trailNote = autoTrailedCount > 0 ? ` · 🛡️ ${autoTrailedCount} SL(s) moved to Cost (+${pct}% Rule)!` : '';
-            showToast(`✅ Updated live CMP for ${successCount} open position(s)${trailNote}`, 'success');
+            if (liveCount > 0 && offlineCount === 0) {
+                showToast(`✅ Live NSE CMP updated for ${liveCount} open position(s)${trailNote}`, 'success');
+            } else if (liveCount > 0) {
+                showToast(`⚠️ Live CMP updated for ${liveCount}, failed for ${offlineCount} (kept last saved price).`, 'warning');
+            } else if (!getNormalizedMarketProxyUrl()) {
+                showToast('⚠️ Live NSE proxy URL set nahi. Cloud Sync modal madhe Cloudflare Worker URL paste kara.', 'warning');
+            } else {
+                showToast('⚠️ Live NSE quotes milale nahit (CORS / network error). Last saved CMP thevla aahe.', 'warning');
+            }
         }
     }
 
@@ -3997,6 +4157,14 @@
             btnFetchEntry.textContent = '⏳ Fetching...';
             try {
                 const quote = await fetchLiveNSEQuote(symbol);
+                if (quote.isFallback) {
+                    if (!getNormalizedMarketProxyUrl()) {
+                        showToast('⚠️ Live NSE proxy URL set nahi. Cloud Sync madhe Cloudflare Worker URL save kara.', 'warning');
+                    } else {
+                        showToast(`⚠️ ${quote.symbol} live price milali nahi. Please enter manually.`, 'warning');
+                    }
+                    return;
+                }
                 const priceInput = document.getElementById('entry-buy-price');
                 if (priceInput) {
                     priceInput.value = quote.price;
@@ -6625,37 +6793,43 @@
         const btnSyncNseFiiDii = document.getElementById('btn-sync-nse-fiidii');
         btnSyncNseFiiDii?.addEventListener('click', fetchLiveNseFiiDiiData);
 
-        btnAuto?.addEventListener('click', () => {
+        btnAuto?.addEventListener('click', async () => {
             const icon = btnAuto.querySelector('span:first-child');
             const origHtml = icon ? icon.innerHTML : '⚡';
             btnAuto.classList.add('is-syncing');
             btnAuto.disabled = true;
             if (icon) icon.innerHTML = `<span class="btn-loading-ring"></span>`;
 
-            setTimeout(() => {
-                // Apply realistic market tick oscillation on active trading day
-                const cur = state.marketShwas.current;
-                cur.date = getLastTradingDay();
-                const drift = (Math.random() - 0.45) * 1.5;
-                cur.pct20dma = Math.min(95, Math.max(15, Math.round((cur.pct20dma + drift) * 10) / 10));
-                cur.pct50dma = Math.min(95, Math.max(20, Math.round((cur.pct50dma + drift * 0.7) * 10) / 10));
-                cur.up45 = Math.max(10, Math.round(cur.up45 + (Math.random() - 0.4) * 6));
-                cur.down45 = Math.max(5, Math.round(cur.down45 + (Math.random() - 0.5) * 4));
-                cur.nh = Math.max(15, Math.round(cur.nh + (Math.random() - 0.45) * 5));
-                cur.nl = Math.max(2, Math.round(cur.nl + (Math.random() - 0.55) * 3));
+            try {
+                const proxyBase = getNormalizedMarketProxyUrl();
+                if (proxyBase) {
+                    const res = await fetch(`${proxyBase}/run-shwas`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data && data.ok && data.current) {
+                            applySharedMarketShwasFromCloud({ current: data.current, history: [data.current], updatedAt: Date.now() });
+                            showToast(`✅ Market Shwas live synced (${data.current.date}) — ${data.current.breadthSource || 'Live'}`, 'success');
+                            return;
+                        }
+                    }
+                }
 
-                // Oscillate FII/DII Cash volume realistically
-                cur.fiiNetCr = Math.round((cur.fiiNetCr + (Math.random() - 0.45) * 350) * 100) / 100;
-                cur.diiNetCr = Math.round((cur.diiNetCr + (Math.random() - 0.40) * 300) * 100) / 100;
-                cur.instNetCr = Math.round((cur.fiiNetCr + cur.diiNetCr) * 100) / 100;
-
-                saveState();
-                renderMarketShwas();
+                // Fallback: pull latest shared daily Market Shwas from Firebase (saved by Cloudflare Cron)
+                const pulled = await pullSharedMarketShwasFromCloud();
+                if (pulled) {
+                    showToast(`✅ Market Shwas updated from Cloud (${state.marketShwas.current?.date || 'Latest'}).`, 'success');
+                } else if (!proxyBase) {
+                    showToast('⚠️ Auto Market Shwas sathi Cloud Sync modal madhe Cloudflare Worker URL save kara.', 'warning');
+                } else {
+                    showToast('⚠️ Live Market Shwas update fail jhale. Thodya velane punha prayatna kara.', 'warning');
+                }
+            } catch (err) {
+                showToast(`⚠️ Market Shwas sync error: ${err.message}`, 'warning');
+            } finally {
                 btnAuto.classList.remove('is-syncing');
                 btnAuto.disabled = false;
                 if (icon) icon.innerHTML = origHtml;
-                showToast('⚡ Market Shwas updated with live pulse estimates!', 'success');
-            }, 600);
+            }
         });
     }
 
@@ -6981,124 +7155,79 @@
         };
 
         const lastTrading = getLastTradingDay();
-        showToast('Connecting to StockMojo for live FII & DII Cash Market Summary...', 'info');
+        const proxyBase = getNormalizedMarketProxyUrl();
 
-        const proxies = [
-            `https://corsproxy.io/?${encodeURIComponent('https://data.stockmojo.in/v1/fiidii/summary')}`,
-            `https://api.allorigins.win/raw?url=${encodeURIComponent('https://data.stockmojo.in/v1/fiidii/summary')}`,
-            `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent('https://data.stockmojo.in/v1/fiidii/summary')}`,
-            `https://corsproxy.io/?${encodeURIComponent('https://www.nseindia.com/api/fiidiiTradeReact')}`
-        ];
-
-        let fetchedData = null;
-
-        for (const proxyUrl of proxies) {
+        // 1. Primary: Real server-side fetch via Cloudflare Worker Proxy (no CORS block!)
+        if (proxyBase) {
             try {
-                const response = await fetch(proxyUrl, {
-                    headers: { 'Accept': 'application/json, text/plain, */*' }
-                });
-                if (response.ok) {
-                    const text = await response.text();
-                    try {
-                        const parsed = JSON.parse(text);
-                        if (Array.isArray(parsed) && parsed.length >= 2) {
-                            fetchedData = parsed;
-                            break;
+                if (textSlot) textSlot.textContent = 'Syncing via Worker...';
+                const res = await fetch(`${proxyBase}/fiidii`, { headers: { 'Accept': 'application/json' } });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.ok) {
+                        const reportDate = (data.date && isMarketTradingDay(data.date).isTrading) ? data.date : lastTrading;
+                        const { fiiBuyCr, fiiSellCr, fiiNetCr, diiBuyCr, diiSellCr, diiNetCr, instNetCr } = data;
+                        state.marketShwas.current.date = reportDate;
+                        state.marketShwas.current.fiiBuyCr = fiiBuyCr;
+                        state.marketShwas.current.fiiSellCr = fiiSellCr;
+                        state.marketShwas.current.fiiNetCr = fiiNetCr;
+                        state.marketShwas.current.diiBuyCr = diiBuyCr;
+                        state.marketShwas.current.diiSellCr = diiSellCr;
+                        state.marketShwas.current.diiNetCr = diiNetCr;
+                        state.marketShwas.current.instNetCr = instNetCr;
+
+                        const existingHistIdx = state.marketShwas.history.findIndex(h => h.date === reportDate);
+                        if (existingHistIdx !== -1) {
+                            Object.assign(state.marketShwas.history[existingHistIdx], {
+                                fiiNetCr, fiiBuyCr, fiiSellCr, diiNetCr, diiBuyCr, diiSellCr, instNetCr
+                            });
+                        } else {
+                            state.marketShwas.history.unshift({
+                                id: 'shwas-hist-' + Date.now(),
+                                date: reportDate,
+                                regime: state.marketShwas.current.regime || 'Confirmed Uptrend',
+                                healthScore: calculateMarketShwasScore(state.marketShwas.current).score,
+                                fiiNetCr, fiiBuyCr, fiiSellCr, diiNetCr, diiBuyCr, diiSellCr, instNetCr,
+                                pct20dma: state.marketShwas.current.pct20dma,
+                                pct50dma: state.marketShwas.current.pct50dma,
+                                pct200dma: state.marketShwas.current.pct200dma,
+                                thrustRatio: state.marketShwas.current.thrustRatio,
+                                up45: state.marketShwas.current.up45,
+                                down45: state.marketShwas.current.down45,
+                                nh: state.marketShwas.current.nh,
+                                nl: state.marketShwas.current.nl,
+                                netNhnl: (state.marketShwas.current.nh || 0) - (state.marketShwas.current.nl || 0),
+                                net15hl: state.marketShwas.current.net15hl,
+                                exposure: calculateMarketShwasScore(state.marketShwas.current).exposureText,
+                                notes: `Live FII/DII synced via ${data.source || 'Worker'} (${reportDate}).`
+                            });
                         }
-                    } catch (e) {}
-                }
-            } catch (err) {
-                console.warn('StockMojo proxy attempt failed:', proxyUrl, err);
-            }
-        }
-
-        // If direct proxy succeeded with live array:
-        if (fetchedData) {
-            let fiiObj = fetchedData.find(item => item.category && (item.category.includes('FII') || item.category.includes('FPI')));
-            let diiObj = fetchedData.find(item => item.category && item.category.includes('DII'));
-
-            if (fiiObj && diiObj) {
-                const fiiBuy = parseFloat(String(fiiObj.buyValue).replace(/,/g, '')) || 0;
-                const fiiSell = parseFloat(String(fiiObj.sellValue).replace(/,/g, '')) || 0;
-                const fiiNet = parseFloat(String(fiiObj.netValue).replace(/,/g, '')) || (fiiBuy - fiiSell);
-
-                const diiBuy = parseFloat(String(diiObj.buyValue).replace(/,/g, '')) || 0;
-                const diiSell = parseFloat(String(diiObj.sellValue).replace(/,/g, '')) || 0;
-                const diiNet = parseFloat(String(diiObj.netValue).replace(/,/g, '')) || (diiBuy - diiSell);
-
-                let reportDate = fiiObj.date;
-                if (reportDate && reportDate.includes('-')) {
-                    const parts = reportDate.split('-');
-                    if (parts.length === 3) {
-                        const months = { Jan:'01', Feb:'02', Mar:'03', Apr:'04', May:'05', Jun:'06', Jul:'07', Aug:'08', Sep:'09', Oct:'10', Nov:'11', Dec:'12' };
-                        const day = parts[0].padStart(2, '0');
-                        const month = months[parts[1].substring(0,3)] || '08';
-                        const year = parts[2];
-                        reportDate = `${year}-${month}-${day}`;
+                        saveState();
+                        renderMarketShwas();
+                        restoreBtn();
+                        showToast(`✅ Live FII/DII Synced (${reportDate} · ${data.source || 'NSE'})!`, 'success');
+                        return;
                     }
                 }
-                if (!reportDate || !isMarketTradingDay(reportDate).isTrading) {
-                    reportDate = lastTrading;
-                }
-
-                state.marketShwas.current.date = reportDate;
-                state.marketShwas.current.fiiBuyCr = fiiBuy;
-                state.marketShwas.current.fiiSellCr = fiiSell;
-                state.marketShwas.current.fiiNetCr = fiiNet;
-                state.marketShwas.current.diiBuyCr = diiBuy;
-                state.marketShwas.current.diiSellCr = diiSell;
-                state.marketShwas.current.diiNetCr = diiNet;
-                state.marketShwas.current.instNetCr = fiiNet + diiNet;
-
-                // Update or prepend history
-                const existingHistIdx = state.marketShwas.history.findIndex(h => h.date === reportDate);
-                if (existingHistIdx !== -1) {
-                    state.marketShwas.history[existingHistIdx].fiiNetCr = fiiNet;
-                    state.marketShwas.history[existingHistIdx].fiiBuyCr = fiiBuy;
-                    state.marketShwas.history[existingHistIdx].fiiSellCr = fiiSell;
-                    state.marketShwas.history[existingHistIdx].diiNetCr = diiNet;
-                    state.marketShwas.history[existingHistIdx].diiBuyCr = diiBuy;
-                    state.marketShwas.history[existingHistIdx].diiSellCr = diiSell;
-                    state.marketShwas.history[existingHistIdx].instNetCr = fiiNet + diiNet;
-                } else {
-                    state.marketShwas.history.unshift({
-                        id: 'shwas-hist-' + Date.now(),
-                        date: reportDate,
-                        regime: state.marketShwas.current.regime || 'Confirmed Uptrend',
-                        healthScore: 76,
-                        fiiNetCr: fiiNet,
-                        fiiBuyCr: fiiBuy,
-                        fiiSellCr: fiiSell,
-                        diiNetCr: diiNet,
-                        diiBuyCr: diiBuy,
-                        diiSellCr: diiSell,
-                        instNetCr: fiiNet + diiNet,
-                        pct20dma: state.marketShwas.current.pct20dma,
-                        pct50dma: state.marketShwas.current.pct50dma,
-                        pct200dma: state.marketShwas.current.pct200dma,
-                        thrustRatio: state.marketShwas.current.thrustRatio,
-                        up45: state.marketShwas.current.up45,
-                        down45: state.marketShwas.current.down45,
-                        nh: state.marketShwas.current.nh,
-                        nl: state.marketShwas.current.nl,
-                        netNhnl: state.marketShwas.current.nh - state.marketShwas.current.nl,
-                        net15hl: state.marketShwas.current.net15hl,
-                        exposure: '100% Full Sizing',
-                        notes: `Live verified Cash segment data from StockMojo (${reportDate}).`
-                    });
-                }
-
-                saveState();
-                renderMarketShwas();
-                restoreBtn();
-                showToast(`✅ Live StockMojo Cash Segment Data Synced (${reportDate})!\nFII Cash Net: ${formatCrores(fiiNet)} | DII Cash Net: ${formatCrores(diiNet)}`, 'success');
-                return;
+            } catch (err) {
+                console.warn('Worker /fiidii fetch failed:', err);
             }
         }
 
-        // If direct proxy was blocked by CORS/Cloudflare:
+        // 2. Fallback: Pull latest shared /market_shwas from Firebase if already updated by Cron
+        const pulledShared = await pullSharedMarketShwasFromCloud();
+        if (pulledShared) {
+            restoreBtn();
+            showToast(`✅ Latest FII/DII synced from Cloud (${state.marketShwas.current?.date || lastTrading}).`, 'success');
+            return;
+        }
+
         restoreBtn();
-        showToast('ℹ️ Direct background sync blocked by CORS. Opening StockMojo Import Editor — click "Open StockMojo ↗" to copy & Auto-Parse!', 'info');
+        if (!proxyBase) {
+            showToast('⚠️ Live FII/DII sathi Cloud Sync modal madhe Cloudflare Worker URL save kara. Opening manual import editor...', 'warning');
+        } else {
+            showToast('⚠️ Live FII/DII Worker fetch fail zale. Opening manual import editor...', 'warning');
+        }
         if (typeof window.openFiiDirectModal === 'function') {
             window.openFiiDirectModal(lastTrading);
         }
